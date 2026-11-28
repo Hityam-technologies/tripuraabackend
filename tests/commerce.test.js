@@ -46,7 +46,21 @@ describe('shop orders', () => {
 
   test('a cash order uses the catalog price, clears the bag, and can be cancelled', async () => {
     const customer = await createVerifiedUser(app);
+    const admin = await createAdminSession(app);
     await seedSaree({ price: 49500, stockQuantity: 2 });
+
+    const beforeCoupons = await request(app).get('/api/v1/promotions/coupons').set(auth(customer.token));
+    expect(beforeCoupons.body.data).toEqual([]);
+
+    await request(app).post('/api/v1/admin/coupons').set(auth(admin.token)).send({
+      code: 'UTSAV10',
+      title: '10% OFF',
+      type: 'percent',
+      value: 10,
+      minOrder: 20000,
+      maxDiscount: 10000,
+    });
+
     const added = await bag(customer.token);
     expect(added.body.data.subtotal).toBe(49500);
     expect(added.body.data.items[0].price).toBe(49500);
@@ -89,6 +103,13 @@ describe('shop orders', () => {
     const customer = await createVerifiedUser(app);
     const admin = await createAdminSession(app);
     await seedSaree({ price: 28500, stockQuantity: 3 });
+    await request(app).post('/api/v1/admin/coupons').set(auth(admin.token)).send({
+      code: 'WELCOME',
+      title: 'Flat ₹2,000 OFF',
+      type: 'flat',
+      value: 2000,
+      firstOrderOnly: true,
+    });
     await bag(customer.token);
     const first = await request(app).post('/api/v1/orders').set(auth(customer.token)).send({
       paymentMethod: 'COD',

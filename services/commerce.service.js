@@ -23,13 +23,6 @@ const NEXT_STATUS = {
   CANCELLED: [],
 };
 
-const DEFAULT_COUPONS = [
-  { code: 'UTSAV10', title: '10% OFF on Heirloom Sarees', subtitle: 'Save 10% on your entire cart subtotal', type: 'percent', value: 0.1, minOrder: 20000, maxDiscount: 10000, icon: 'pricetag-outline' },
-  { code: 'TRIPURAA', title: 'Flat ₹5,000 OFF', subtitle: 'Exclusive celebration discount on bridal wear', type: 'flat', value: 5000, minOrder: 40000, icon: 'ribbon-outline' },
-  { code: 'WELCOME', title: 'Flat ₹2,000 OFF', subtitle: 'Welcome gift for your first Tripuraa Sangrahah drape', type: 'flat', value: 2000, firstOrderOnly: true, icon: 'gift-outline' },
-  { code: 'FESTIVE15', title: '15% Grand Festive Savings', subtitle: 'Valid on authentic handloom silks', type: 'percent', value: 0.15, minOrder: 30000, icon: 'flame-outline' },
-];
-
 function gateway() {
   const keyId = String(process.env.RAZORPAY_KEY_ID || '').trim();
   const keySecret = String(process.env.RAZORPAY_KEY_SECRET || '').trim();
@@ -56,11 +49,6 @@ async function withTransaction(work) {
 
 function tie(query, session) {
   return session ? query.session(session) : query;
-}
-
-async function ensureCoupons() {
-  const count = await Coupon.countDocuments();
-  if (count === 0) await Coupon.insertMany(DEFAULT_COUPONS);
 }
 
 function addressFields(input) {
@@ -400,13 +388,11 @@ async function priorOrderCount(userId, session) {
 }
 
 async function listCoupons() {
-  await ensureCoupons();
   const rows = await Coupon.find({ isActive: true }).sort({ createdAt: 1 });
   return rows.map(presentCoupon);
 }
 
 async function validateCoupon(user, code) {
-  await ensureCoupons();
   const cart = await getCart(user);
   const coupon = await Coupon.findOne({ code: String(code || '').trim().toUpperCase() });
   if (!coupon) return { valid: false, message: 'This coupon code was not found.' };
@@ -450,7 +436,6 @@ async function placeOrder(user, input) {
   }
   const addressDoc = await resolveAddress(user, input);
   const shippingAddress = snapshotAddress(addressDoc);
-  if (input.promoCode) await ensureCoupons();
   return withTransaction(async (session) => {
     const lines = (await loadLines(user._id, session)).filter((line) => line.inStock);
     if (!lines.length) throw new ApiError(400, 'CART_EMPTY', 'Add a saree before placing an order.');
@@ -615,7 +600,6 @@ async function adminSetStatus(orderId, status, actor, meta) {
 }
 
 async function adminCoupons() {
-  await ensureCoupons();
   return (await Coupon.find().sort({ createdAt: 1 })).map(presentCoupon);
 }
 
@@ -659,7 +643,7 @@ async function setCouponActive(couponId, isActive) {
 }
 
 function paymentAvailability() {
-  return { onlineEnabled: Boolean(gateway()), gateway: gateway() ? 'RAZORPAY' : null };
+  return { onlineEnabled: false, gateway: null };
 }
 
 module.exports = {

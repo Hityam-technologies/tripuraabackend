@@ -11,25 +11,13 @@ const BillingStaff = require('../models/BillingStaff');
 const BillingSession = require('../models/BillingSession');
 const BillingCustomer = require('../models/BillingCustomer');
 const BillingServiceItem = require('../models/BillingServiceItem');
+const Coupon = require('../models/Coupon');
 const Invoice = require('../models/Invoice');
 const InvoiceCounter = require('../models/InvoiceCounter');
 const HeldBill = require('../models/HeldBill');
 const Saree = require('../models/Saree');
 const Category = require('../models/Category');
 const User = require('../models/User');
-
-const DEFAULT_SERVICES = [
-  { id: 'srv-1', name: 'Fall & Pico Finishing', price: 350, description: 'Hand-stitched cotton fall and precision edge pico' },
-  { id: 'srv-2', name: 'Silk Tassels (Kuchu)', price: 750, description: 'Handcrafted zari and silk thread pallu tassels' },
-  { id: 'srv-3', name: 'Bespoke Blouse Tailoring', price: 2500, description: 'Custom fitted designer blouse with lining' },
-  { id: 'srv-4', name: 'Heritage Velvet Gift Box', price: 500, description: 'Signature gold embossed rigid keepsake box' },
-];
-
-const COUPONS = {
-  HERITAGE10: { type: 'percent', value: 10 },
-  ROYAL5: { type: 'percent', value: 5 },
-  FESTIVE2000: { type: 'flat', value: 2000 },
-};
 
 function roundMoney(value) {
   return Math.round(Number(value) * 100) / 100;
@@ -321,13 +309,7 @@ async function logout(staff, jti, meta = {}) {
   });
 }
 
-async function ensureServices() {
-  const count = await BillingServiceItem.countDocuments();
-  if (count === 0) await BillingServiceItem.insertMany(DEFAULT_SERVICES);
-}
-
 async function listServices() {
-  await ensureServices();
   const rows = await BillingServiceItem.find({ isActive: true }).sort({ name: 1 }).lean();
   return rows.map((row) => ({
     id: row.id,
@@ -346,15 +328,18 @@ async function gstSettings() {
   };
 }
 
-function calculateTotals({ items = [], services = [], discountType = 'none', discountValue = 0, couponCode = '', gstRate = 5 }) {
+function calculateTotals({ items = [], services = [], discountType = 'none', discountValue = 0, coupon = null, gstRate = 5 }) {
   const itemsSubtotal = roundMoney(items.reduce((sum, item) => sum + (Number(item.price) || 0) * (Number(item.quantity) || 1), 0));
   const servicesSubtotal = roundMoney(services.reduce((sum, service) => sum + (Number(service.price) || 0), 0));
   const grossTotal = roundMoney(itemsSubtotal + servicesSubtotal);
   let discountTotal = 0;
-  const coupon = COUPONS[String(couponCode || '').trim().toUpperCase()];
-  if (coupon?.type === 'percent') discountTotal = Math.round(itemsSubtotal * (coupon.value / 100));
-  else if (coupon?.type === 'flat') discountTotal = Math.min(coupon.value, itemsSubtotal);
-  else if (discountType === 'percent') {
+  if (coupon?.type === 'percent') {
+    const rateFraction = coupon.value > 1 ? coupon.value / 100 : coupon.value;
+    discountTotal = Math.round(itemsSubtotal * rateFraction);
+    if (coupon.maxDiscount != null) discountTotal = Math.min(discountTotal, coupon.maxDiscount);
+  } else if (coupon?.type === 'flat') {
+    discountTotal = Math.min(coupon.value, itemsSubtotal);
+  } else if (discountType === 'percent') {
     const pct = Math.min(100, Math.max(0, Number(discountValue) || 0));
     discountTotal = Math.round((itemsSubtotal * pct) / 100);
   } else if (discountType === 'flat') {
@@ -523,12 +508,22 @@ async function createInvoice(input, staff, meta = {}) {
         };
       });
 
+      let couponDoc = null;
+      const cleanCoupon = String(input.couponCode || '').trim().toUpperCase();
+      if (cleanCoupon) {
+        couponDoc = await tie(Coupon.findOne({ code: cleanCoupon, isActive: true }), session);
+        if (!couponDoc) throw new ApiError(400, 'COUPON_REJECTED', 'This coupon code was not found.');
+        if (couponDoc.expiresAt && new Date(couponDoc.expiresAt).getTime() < Date.now()) {
+          throw new ApiError(400, 'COUPON_REJECTED', 'This coupon has expired.');
+        }
+      }
+
       const pricing = calculateTotals({
         items: soldLines,
         services: chosenServices,
         discountType: input.discountType,
         discountValue: input.discountValue,
-        couponCode: input.couponCode,
+        coupon: couponDoc,
         gstRate: settings.gstRate,
       });
       const payment = buildPayment(input.payment, pricing.grandTotal);

@@ -18,10 +18,11 @@ describe('customer auth', () => {
     expect(wrong.body.error.code).toBe('OTP_INVALID');
 
     const again = await registerUser(app, { email: registered.email, phone: registered.phone });
-    expect(again.response.status).toBe(409);
+    expect(again.response.status).toBe(201);
+    expect(again.code).toMatch(/^\d{6}$/);
 
     await Otp.updateOne({ email: registered.email, purpose: 'registration' }, { expiresAt: new Date(Date.now() - 1000) });
-    const expired = await verifyUser(app, registered.email, registered.code);
+    const expired = await verifyUser(app, registered.email, again.code);
     expect(expired.status).toBe(400);
     expect(expired.body.error.code).toBe('OTP_EXPIRED');
 
@@ -32,6 +33,9 @@ describe('customer auth', () => {
     expect(verified.body.data.refreshToken).toBeTruthy();
     const reused = await verifyUser(app, fresh.email, fresh.code);
     expect(reused.status).toBe(400);
+
+    const duplicateVerified = await registerUser(app, { email: fresh.email, phone: fresh.phone });
+    expect(duplicateVerified.response.status).toBe(409);
 
     const limited = await registerUser(app);
     for (let attempt = 0; attempt < 4; attempt += 1) {

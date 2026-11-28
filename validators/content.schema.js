@@ -1,6 +1,14 @@
 const { z } = require('zod');
 
+const heroCarouselImageSchema = z.object({
+  id: z.string().optional().default(''),
+  url: z.string().min(1),
+  fileId: z.string().optional().default(''),
+});
+
 const heroSchema = z.object({
+  // video = runway reel, carousel = auto-sliding stills on the mobile home hero
+  mode: z.enum(['video', 'carousel']).optional().default('video'),
   videoUrl: z.string().optional().default(''),
   title: z.string().optional().default(''),
   subtitle: z.string().optional().default(''),
@@ -12,6 +20,9 @@ const heroSchema = z.object({
   autoPlay: z.boolean().optional().default(true),
   loop: z.boolean().optional().default(true),
   isActive: z.boolean().optional().default(true),
+  carouselImages: z.array(heroCarouselImageSchema).optional().default([]),
+  // How long each carousel slide stays on screen (ms)
+  carouselIntervalMs: z.coerce.number().int().min(2000).max(20000).optional().default(4500),
 });
 
 const storeSchema = z.object({

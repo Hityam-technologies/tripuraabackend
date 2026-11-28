@@ -75,6 +75,7 @@ function presentSaree(doc, { admin = false } = {}) {
     border: doc.border || '',
     pallu: doc.pallu || '',
     blouse: doc.blouse || '',
+    features: featuresForRead(doc),
     bookingTitle: doc.bookingTitle || '',
     codeLegend: doc.codeLegend || '',
     footerLine: doc.footerLine || '',
@@ -110,5 +111,4 @@ function presentCategory(doc) {
   };
 }
 
-module.exports = { presentSaree, presentCategory };
 module.exports = { presentSaree, presentCategory, cleanFeatures, legacyLinesFromFeatures };

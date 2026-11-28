@@ -3,6 +3,7 @@ const { createApp } = require('../app');
 const { createAdminSession, auth } = require('./helpers/authHelpers');
 const { seedCategory, seedSaree } = require('./helpers/factories');
 const { createStaff } = require('../services/billing.service');
+const BillingServiceItem = require('../models/BillingServiceItem');
 const Saree = require('../models/Saree');
 
 const app = createApp();
@@ -72,6 +73,7 @@ describe('billing register', () => {
   test('sells stock once, keeps the tax snapshot, and hides a sold-out saree', async () => {
     await seedCategory();
     await seedSaree({ stockQuantity: 1, price: 10500, mrp: 12000 });
+    await BillingServiceItem.create({ id: 'srv-1', name: 'Finishing Service', price: 350 });
     const admin = await createAdminSession(app);
     const raised = await request(app).put('/api/v1/admin/system-config').set(auth(admin.token)).send({ gstRate: 12 });
     expect(raised.body.data.gstRate).toBe(12);

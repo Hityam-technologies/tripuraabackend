@@ -265,11 +265,14 @@ async function seed() {
   }
 
   await upsertContent('hero', {
+    mode: 'video',
     title: 'Tripuraa Sangrahah',
     subtitle: 'Heirloom handloom sarees, draped on you.',
     videoUrl: '',
     posterUrl: '',
     isActive: true,
+    carouselImages: [],
+    carouselIntervalMs: 4500,
   });
   await upsertContent('store', {
     name: 'Tripuraa Sangrahah Loom House',

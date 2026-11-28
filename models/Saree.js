@@ -40,6 +40,7 @@ const sareeSchema = new mongoose.Schema(
     border: { type: String, default: '' },
     pallu: { type: String, default: '' },
     blouse: { type: String, default: '' },
+    features: { type: [featureSchema], default: [] },
     bookingTitle: { type: String, default: '' },
     codeLegend: { type: String, default: '' },
     footerLine: { type: String, default: '' },
