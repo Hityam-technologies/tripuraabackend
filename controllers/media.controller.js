@@ -24,8 +24,28 @@ const uploadSareeImages = asyncHandler(async (req, res) => {
   }
 });
 
+const uploadBangleImages = asyncHandler(async (req, res) => {
+  const files = req.files || [];
+  if (!files.length) throw new ApiError(400, 'BAD_IMAGE', 'Choose at least one image.');
+  const stored = [];
+  try {
+    for (const file of files) {
+      const saved = await media.uploadFile(file.buffer, file.originalname, '/bangles', ['bangle']);
+      file.buffer = null;
+      stored.push(saved);
+    }
+    return sendOk(res, { images: stored }, { status: 201 });
+  } catch (error) {
+    await Promise.all(stored.map((item) => media.deleteFile(item.fileId).catch(() => null)));
+    throw error;
+  } finally {
+    releaseUploadBuffers(req);
+  }
+});
+
 const LIBRARY_FOLDERS = {
   sarees: '/sarees',
+  bangles: '/bangles',
   hero: '/hero',
   categories: '/categories',
   avatars: '/profile-pics',
@@ -36,7 +56,7 @@ const LIBRARY_FOLDERS = {
 
 const uploadLibraryImage = asyncHandler(async (req, res) => {
   const folder = LIBRARY_FOLDERS[String(req.query.folder || '')];
-  if (!folder) throw new ApiError(400, 'BAD_FOLDER', 'Choose a saree, hero, category, profile-pics, try-on, or brand image.');
+  if (!folder) throw new ApiError(400, 'BAD_FOLDER', 'Choose a saree, bangle, hero, category, profile-pics, try-on, or brand image.');
   if (!req.file) throw new ApiError(400, 'BAD_IMAGE', 'Choose an image to upload.');
   try {
     const stored = await media.uploadFile(req.file.buffer, req.file.originalname, folder, [String(req.query.folder)]);
@@ -101,6 +121,7 @@ const authenticationParameters = asyncHandler(async (_req, res) => {
 
 module.exports = {
   uploadSareeImages,
+  uploadBangleImages,
   uploadLibraryImage,
   uploadHeroVideo,
   uploadAvatar,

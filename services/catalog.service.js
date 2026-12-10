@@ -4,6 +4,8 @@ const { presentSaree, presentCategory, cleanFeatures, legacyLinesFromFeatures } 
 const { randomToken } = require('../utils/tokens');
 const Saree = require('../models/Saree');
 const Category = require('../models/Category');
+const BangleCategory = require('../models/BangleCategory');
+const SystemConfig = require('../models/SystemConfig');
 const { storage } = require('./storage');
 
 function slugify(value) {
@@ -452,6 +454,45 @@ async function reorderCategories(order) {
   return listCategories(false);
 }
 
+async function ensureBanglesSetup() {
+  let config = await SystemConfig.findOne({ singleton: 'system' });
+  if (!config) config = await SystemConfig.create({ singleton: 'system' });
+
+  let dirty = false;
+  if (!config.banglesCategoryInitialized) {
+    const existingBanglesCategory = await Category.findOne({ id: 'bangles' });
+    if (!existingBanglesCategory) {
+      const top = await Category.findOne().sort({ sortOrder: -1 }).select('sortOrder').lean();
+      await Category.create({
+        id: 'bangles',
+        label: 'Bangles',
+        coverImageUrl: '',
+        sortOrder: (top?.sortOrder ?? 0) + 1,
+        isActive: true,
+      });
+    }
+    config.banglesCategoryInitialized = true;
+    dirty = true;
+  }
+
+  if (!config.bangleCategoriesInitialized) {
+    const existingCount = await BangleCategory.countDocuments();
+    if (existingCount === 0) {
+      await BangleCategory.insertMany([
+        { id: 'kada', slug: 'kada', label: 'Kada', icon: 'ellipse-outline', sortOrder: 1, isActive: true },
+        { id: 'kundan', slug: 'kundan', label: 'Kundan', icon: 'diamond-outline', sortOrder: 2, isActive: true },
+        { id: 'bridal', slug: 'bridal', label: 'Bridal', icon: 'sparkles-outline', sortOrder: 3, isActive: true },
+        { id: 'meenakari', slug: 'meenakari', label: 'Meenakari', icon: 'color-palette-outline', sortOrder: 4, isActive: true },
+        { id: 'glass', slug: 'glass', label: 'Glass', icon: 'sunny-outline', sortOrder: 5, isActive: true },
+      ]);
+    }
+    config.bangleCategoriesInitialized = true;
+    dirty = true;
+  }
+
+  if (dirty) await config.save();
+}
+
 module.exports = {
   listCategories,
   listSarees,
@@ -471,4 +512,5 @@ module.exports = {
   updateCategory,
   deleteCategory,
   reorderCategories,
+  ensureBanglesSetup,
 };

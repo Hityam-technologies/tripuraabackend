@@ -1,10 +1,11 @@
 const mongoose = require('mongoose');
 const { ApiError } = require('../utils/ApiError');
 const { pageMeta } = require('../utils/pagination');
-const { presentSaree } = require('../utils/presenters');
+const { presentSaree, presentBangle } = require('../utils/presenters');
 const { getOrCreate, presentConfig } = require('./systemConfig.service');
 const { recordAudit } = require('./audit.service');
 const Saree = require('../models/Saree');
+const Bangle = require('../models/Bangle');
 const CartItem = require('../models/CartItem');
 const User = require('../models/User');
 const Coupon = require('../models/Coupon');
@@ -191,6 +192,7 @@ function presentOrder(order, avatarUrl = '') {
     items: (order.items || []).map((item) => ({
       id: item.sareeId,
       productId: item.sareeId,
+      productType: item.productType || 'saree',
       title: item.title,
       productCode: item.productCode || '',
       price: item.price,
@@ -231,12 +233,34 @@ function presentCoupon(coupon) {
 
 async function loadLines(userId, session) {
   const rows = await tie(CartItem.find({ userId }).sort({ createdAt: 1 }), session);
-  const sarees = await tie(Saree.find({ id: { $in: rows.map((row) => row.sareeId) }, deletedAt: null }), session);
-  const byId = new Map(sarees.map((saree) => [saree.id, saree]));
+  const ids = rows.map((row) => row.sareeId);
+  const [sarees, bangles] = await Promise.all([
+    tie(Saree.find({ id: { $in: ids }, deletedAt: null }), session),
+    tie(Bangle.find({ id: { $in: ids }, deletedAt: null }), session),
+  ]);
+  const sareeMap = new Map(sarees.map((saree) => [saree.id, saree]));
+  const bangleMap = new Map(bangles.map((bangle) => [bangle.id, bangle]));
   return rows.map((row) => {
-    const saree = byId.get(row.sareeId) || null;
-    const inStock = Boolean(saree && saree.isActive);
-    return { row, saree, inStock, quantity: row.quantity };
+    const saree = sareeMap.get(row.sareeId) || null;
+    if (saree) {
+      return {
+        row,
+        saree,
+        productType: 'saree',
+        inStock: Boolean(saree.isActive),
+        quantity: row.quantity,
+      };
+    }
+    const bangle = bangleMap.get(row.sareeId) || null;
+    const stockQty = bangle?.stockQuantity == null ? 1 : Number(bangle.stockQuantity);
+    const inStock = Boolean(bangle && bangle.isActive && stockQty > 0);
+    return {
+      row,
+      saree: bangle,
+      productType: 'bangle',
+      inStock,
+      quantity: row.quantity,
+    };
   });
 }
 
@@ -246,19 +270,22 @@ async function orderQuantityLimit() {
 
 async function presentCart(lines) {
   const maxOrderQuantity = await orderQuantityLimit();
-  const items = lines.map(({ row, saree, inStock, quantity }) => {
-    const product = saree ? presentSaree(saree) : null;
+  const items = lines.map(({ row, saree, productType = 'saree', inStock, quantity }) => {
+    const product = saree
+      ? (productType === 'bangle' ? presentBangle(saree) : presentSaree(saree))
+      : null;
     return {
       id: row.sareeId,
       productId: row.sareeId,
-      title: saree?.title || 'Unavailable saree',
+      productType: product ? productType : 'saree',
+      title: saree?.title || 'Unavailable item',
       productCode: saree?.productCode || '',
-      price: saree ? saree.price : 0,
+      price: saree ? (Number(saree.price) || 0) : 0,
       quantity,
       stockQuantity: null,
       image: product?.image || null,
-      fabric: saree?.fabric || '',
-      weave: saree?.weave || '',
+      fabric: saree?.fabric || saree?.material || '',
+      weave: saree?.weave || saree?.motif || '',
       inStock,
       product,
     };
@@ -282,8 +309,11 @@ async function addItem(user, productId, quantity) {
   const cap = await orderQuantityLimit();
   const qty = Math.min(cap, Math.max(1, Number(quantity) || 1));
   const saree = await Saree.findOne({ id: productId, deletedAt: null, isActive: true });
-  if (!saree) {
-    throw new ApiError(409, 'OUT_OF_STOCK', 'This saree is not available to add.');
+  const bangle = saree ? null : await Bangle.findOne({ id: productId, deletedAt: null, isActive: true });
+  const item = saree || bangle;
+  const bangleOutOfStock = Boolean(bangle && bangle.stockQuantity != null && bangle.stockQuantity <= 0);
+  if (!item || bangleOutOfStock) {
+    throw new ApiError(409, 'OUT_OF_STOCK', 'This item is not available to add.');
   }
   const existing = await CartItem.findOne({ userId: user._id, sareeId: productId });
   const nextQty = Math.min(cap, (existing?.quantity || 0) + qty);
@@ -464,16 +494,22 @@ async function placeOrder(user, input) {
       customerPhone: shippingAddress.phone || user.phone,
       customerEmail: user.email || '',
       status: 'CONFIRMED',
-      items: lines.map((line) => ({
-        sareeId: line.saree.id,
-        title: line.saree.title,
-        productCode: line.saree.productCode || '',
-        price: line.saree.price,
-        quantity: line.quantity,
-        image: presentSaree(line.saree).image || '',
-        fabric: line.saree.fabric || '',
-        weave: line.saree.weave || '',
-      })),
+      items: lines.map((line) => {
+        const presented = line.productType === 'bangle'
+          ? presentBangle(line.saree)
+          : presentSaree(line.saree);
+        return {
+          sareeId: line.saree.id,
+          productType: line.productType || 'saree',
+          title: line.saree.title,
+          productCode: line.saree.productCode || '',
+          price: line.saree.price,
+          quantity: line.quantity,
+          image: presented.image || '',
+          fabric: line.saree.fabric || line.saree.material || '',
+          weave: line.saree.weave || line.saree.motif || '',
+        };
+      }),
       subtotal,
       discountAmount,
       walletAmount,

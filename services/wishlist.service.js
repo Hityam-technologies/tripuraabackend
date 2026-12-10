@@ -1,21 +1,41 @@
 const { ApiError } = require('../utils/ApiError');
-const { presentSaree } = require('../utils/presenters');
+const { presentSaree, presentBangle } = require('../utils/presenters');
 const Wishlist = require('../models/Wishlist');
 const Saree = require('../models/Saree');
+const Bangle = require('../models/Bangle');
 
 async function listWishlist(userId) {
   const rows = await Wishlist.find({ userId }).sort({ createdAt: -1 }).lean();
-  const sarees = await Saree.find({ id: { $in: rows.map((row) => row.sareeId) }, deletedAt: null, isActive: true }).lean();
-  const byId = new Map(sarees.map((saree) => [saree.id, saree]));
-  const items = rows.filter((row) => byId.has(row.sareeId)).map((row) => presentSaree(byId.get(row.sareeId)));
-  return { ids: items.map((item) => item.id), items };
+  const idsToFind = rows.map((row) => row.sareeId);
+  const [sarees, bangles] = await Promise.all([
+    Saree.find({ id: { $in: idsToFind }, deletedAt: null, isActive: true }).lean(),
+    Bangle.find({ id: { $in: idsToFind }, deletedAt: null, isActive: true }).lean(),
+  ]);
+  const sareeMap = new Map(sarees.map((saree) => [saree.id, saree]));
+  const bangleMap = new Map(bangles.map((bangle) => [bangle.id, bangle]));
+  const items = [];
+  const sareeIds = [];
+  const bangleIds = [];
+  for (const row of rows) {
+    if (sareeMap.has(row.sareeId)) {
+      const presented = { ...presentSaree(sareeMap.get(row.sareeId)), productType: 'saree' };
+      items.push(presented);
+      sareeIds.push(presented.id);
+    } else if (bangleMap.has(row.sareeId)) {
+      const presented = presentBangle(bangleMap.get(row.sareeId));
+      items.push(presented);
+      bangleIds.push(presented.id);
+    }
+  }
+  return { ids: items.map((item) => item.id), sareeIds, bangleIds, items };
 }
 
 async function addWishlist(userId, sareeId) {
   const saree = await Saree.findOne({ id: sareeId, isActive: true, deletedAt: null });
-  if (!saree) throw new ApiError(404, 'RESOURCE_NOT_FOUND', `Saree with ID '${sareeId}' was not found.`);
+  const bangle = saree ? null : await Bangle.findOne({ id: sareeId, isActive: true, deletedAt: null });
+  if (!saree && !bangle) throw new ApiError(404, 'RESOURCE_NOT_FOUND', `Item with ID '${sareeId}' was not found.`);
   await Wishlist.updateOne({ userId, sareeId }, { $setOnInsert: { userId, sareeId } }, { upsert: true });
-  return { sareeId, saved: true };
+  return { sareeId, productType: bangle ? 'bangle' : 'saree', saved: true };
 }
 
 async function removeWishlist(userId, sareeId) {

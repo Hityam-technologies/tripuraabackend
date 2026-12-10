@@ -100,6 +100,7 @@ const uploadHeroVideo = multer({
 }).single('video');
 
 const uploadSareeImages = imageKitUpload('images', 5);
+const uploadBangleImages = imageKitUpload('images', 8);
 const uploadAvatarImage = imageKitUpload('avatar', 1);
 const uploadLibraryImage = imageKitUpload('image', 1);
 
@@ -109,6 +110,7 @@ module.exports = {
   prepareProducts,
   uploadLimits,
   uploadSareeImages,
+  uploadBangleImages,
   uploadAvatarImage,
   uploadLibraryImage,
   uploadHeroVideo,

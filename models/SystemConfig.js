@@ -27,6 +27,8 @@ const systemConfigSchema = new mongoose.Schema(
     freeTryOnQuota: { type: Number, default: 3, min: 0, max: 100 },
     paidTryOnPricePaise: { type: Number, default: 2000, min: 0 },
     tryOnChargeEnforced: { type: Boolean, default: false },
+    banglesCategoryInitialized: { type: Boolean, default: false },
+    bangleCategoriesInitialized: { type: Boolean, default: false },
   },
   { timestamps: true },
 );

@@ -3,6 +3,7 @@ const mongoose = require('mongoose');
 const orderItemSchema = new mongoose.Schema(
   {
     sareeId: { type: String, required: true },
+    productType: { type: String, enum: ['saree', 'bangle'], default: 'saree' },
     title: { type: String, required: true },
     productCode: { type: String, default: '' },
     price: { type: Number, required: true, min: 0 },

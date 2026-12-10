@@ -4,6 +4,7 @@ const { pageMeta } = require('../utils/pagination');
 const { toCsv } = require('../utils/csv');
 const Enquiry = require('../models/Enquiry');
 const Saree = require('../models/Saree');
+const Bangle = require('../models/Bangle');
 const User = require('../models/User');
 
 const TRANSITIONS = {
@@ -43,16 +44,25 @@ function presentEnquiry(enquiry, user, saree) {
 }
 
 async function hydrate(rows) {
-  const sarees = await Saree.find({ id: { $in: rows.map((row) => row.sareeId) } }).lean();
-  const users = await User.find({ _id: { $in: rows.map((row) => row.userId) } }).lean();
-  const sareeMap = new Map(sarees.map((saree) => [saree.id, saree]));
+  const ids = rows.map((row) => row.sareeId);
+  const [sarees, bangles, users] = await Promise.all([
+    Saree.find({ id: { $in: ids } }).lean(),
+    Bangle.find({ id: { $in: ids } }).lean(),
+    User.find({ _id: { $in: rows.map((row) => row.userId) } }).lean(),
+  ]);
+  const productMap = new Map([
+    ...bangles.map((bangle) => [bangle.id, bangle]),
+    ...sarees.map((saree) => [saree.id, saree]),
+  ]);
   const userMap = new Map(users.map((user) => [String(user._id), user]));
-  return rows.map((row) => presentEnquiry(row, userMap.get(String(row.userId)), sareeMap.get(row.sareeId)));
+  return rows.map((row) => presentEnquiry(row, userMap.get(String(row.userId)), productMap.get(row.sareeId)));
 }
 
 async function createEnquiry(user, { sareeId, message, phone }) {
   const saree = await Saree.findOne({ id: sareeId, isActive: true, deletedAt: null });
-  if (!saree) throw new ApiError(404, 'RESOURCE_NOT_FOUND', `Saree with ID '${sareeId}' was not found.`);
+  const bangle = saree ? null : await Bangle.findOne({ id: sareeId, isActive: true, deletedAt: null });
+  const item = saree || bangle;
+  if (!item) throw new ApiError(404, 'RESOURCE_NOT_FOUND', `Product with ID '${sareeId}' was not found.`);
   const enquiry = await Enquiry.create({
     userId: user._id,
     sareeId,
@@ -61,7 +71,7 @@ async function createEnquiry(user, { sareeId, message, phone }) {
     status: 'new',
     channel: 'app',
   });
-  return presentEnquiry(enquiry, user, saree);
+  return presentEnquiry(enquiry, user, item);
 }
 
 async function listMine(userId) {

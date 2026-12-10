@@ -2,6 +2,7 @@ const { asyncHandler } = require('../../utils/asyncHandler');
 const { sendOk } = require('../../utils/ApiError');
 const content = require('../../services/content.service');
 const catalog = require('../../services/catalog.service');
+const bangles = require('../../services/bangles.service');
 const { getPublicConfig } = require('../../services/systemConfig.service');
 const mongoose = require('mongoose');
 const { storage } = require('../../services/storage');
@@ -22,6 +23,12 @@ const sarees = asyncHandler(async (req, res) => {
   sendOk(res, data, { meta: { total: data.total, page: data.page, limit: data.limit } });
 });
 const saree = asyncHandler(async (req, res) => sendOk(res, await catalog.getSaree(req.params.id)));
+const bangleCategories = asyncHandler(async (_req, res) => sendOk(res, await bangles.listBangleCategories(true)));
+const banglesList = asyncHandler(async (req, res) => {
+  const data = await bangles.listBangles(req.queryData);
+  sendOk(res, data, { meta: { total: data.total, page: data.page, limit: data.limit } });
+});
+const bangle = asyncHandler(async (req, res) => sendOk(res, await bangles.getBangle(req.params.id)));
 
 const health = asyncHandler(async (_req, res) => sendOk(res, { status: 'ok' }));
 const ready = asyncHandler(async (_req, res) => {
@@ -39,5 +46,19 @@ const media = asyncHandler(async (req, res) => {
 });
 
 module.exports = {
-  systemConfig, hero, storeAddress, supportChannels, faq, legal, categories, sarees, saree, health, ready, media,
+  systemConfig,
+  hero,
+  storeAddress,
+  supportChannels,
+  faq,
+  legal,
+  categories,
+  sarees,
+  saree,
+  bangleCategories,
+  bangles: banglesList,
+  bangle,
+  health,
+  ready,
+  media,
 };

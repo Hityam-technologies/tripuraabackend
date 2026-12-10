@@ -25,6 +25,7 @@ router.use('/referrals', require('./user/referral.routes'));
 router.use('/payments', require('./user/payment.routes'));
 router.use('/users', require('./user/wishlist.routes'));
 router.use('/users', require('./user/enquiry.routes'));
+router.use('/users', require('./user/bangleStudio.routes'));
 router.post('/orders/enquiry', authUser, validate({ body: enquiryCreateSchema }), enquiry.create);
 router.use('/orders', require('./user/order.routes'));
 router.use('/billing', require('./billing'));

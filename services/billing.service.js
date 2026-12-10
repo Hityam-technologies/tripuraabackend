@@ -16,6 +16,7 @@ const Invoice = require('../models/Invoice');
 const InvoiceCounter = require('../models/InvoiceCounter');
 const HeldBill = require('../models/HeldBill');
 const Saree = require('../models/Saree');
+const Bangle = require('../models/Bangle');
 const Category = require('../models/Category');
 const User = require('../models/User');
 
@@ -167,10 +168,11 @@ function presentProduct(doc) {
     id: doc.id,
     title: doc.title,
     productCode: doc.productCode || '',
+    productType: doc.productType || (doc.motif ? 'bangle' : 'saree'),
     category: doc.category,
     brand: doc.brand || '',
-    weave: doc.weave || '',
-    fabric: doc.fabric || '',
+    weave: doc.weave || doc.motif || '',
+    fabric: doc.fabric || doc.material || '',
     price: doc.price,
     numericPrice: doc.price,
     mrp: doc.mrp,
@@ -366,19 +368,41 @@ function calculateTotals({ items = [], services = [], discountType = 'none', dis
 }
 
 async function searchProducts(query) {
-  const filter = { deletedAt: null, isActive: true };
-  if (query.category && query.category !== 'all') filter.category = query.category;
-  if (query.stock === 'in_stock') filter.stockQuantity = { $gt: 0 };
-  if (query.stock === 'low_stock') filter.stockQuantity = { $gt: 0, $lte: 2 };
-  if (query.stock === 'out_of_stock') filter.stockQuantity = 0;
+  const baseFilter = { deletedAt: null, isActive: true };
+  if (query.stock === 'in_stock') baseFilter.stockQuantity = { $gt: 0 };
+  if (query.stock === 'low_stock') baseFilter.stockQuantity = { $gt: 0, $lte: 2 };
+  if (query.stock === 'out_of_stock') baseFilter.stockQuantity = 0;
+
+  const isBanglesOnly = query.category === 'bangles';
+  const sareeFilter = { ...baseFilter };
+  if (query.category && query.category !== 'all') sareeFilter.category = query.category;
   if (query.search) {
     const term = query.search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    filter.$or = ['title', 'brand', 'weave', 'fabric', 'productCode', 'id'].map((field) => ({
+    sareeFilter.$or = ['title', 'brand', 'weave', 'fabric', 'productCode', 'id'].map((field) => ({
       [field]: { $regex: term, $options: 'i' },
     }));
   }
-  const rows = await Saree.find(filter).sort({ title: 1 }).limit(80).lean();
-  return rows.map(presentProduct);
+
+  const bangleFilter = { ...baseFilter };
+  if (query.category && query.category !== 'all' && !isBanglesOnly) {
+    bangleFilter.category = query.category;
+  }
+  if (query.search) {
+    const term = query.search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    bangleFilter.$or = ['title', 'brand', 'motif', 'material', 'productCode', 'id'].map((field) => ({
+      [field]: { $regex: term, $options: 'i' },
+    }));
+  }
+
+  const [sarees, bangles] = await Promise.all([
+    isBanglesOnly ? [] : Saree.find(sareeFilter).sort({ title: 1 }).limit(80).lean(),
+    Bangle.find(bangleFilter).sort({ title: 1 }).limit(40).lean(),
+  ]);
+  const combined = [
+    ...sarees.map((row) => presentProduct({ ...row, productType: 'saree' })),
+    ...bangles.map((row) => presentProduct({ ...row, productType: 'bangle' })),
+  ];
+  return combined.sort((a, b) => a.title.localeCompare(b.title)).slice(0, 80);
 }
 
 async function listCategories() {
@@ -469,11 +493,15 @@ async function createInvoice(input, staff, meta = {}) {
           continue;
         }
         const saree = await tie(Saree.findOne({ id: line.sareeId, deletedAt: null, isActive: true }), session).lean();
-        if (!saree) throw new ApiError(404, 'RESOURCE_NOT_FOUND', 'A saree on this bill could not be found.');
-        quotes.push({ line, saree });
+        const bangle = saree
+          ? null
+          : await tie(Bangle.findOne({ id: line.sareeId, deletedAt: null, isActive: true }), session).lean();
+        const product = saree || bangle;
+        if (!product) throw new ApiError(404, 'RESOURCE_NOT_FOUND', 'A product on this bill could not be found.');
+        quotes.push({ line, saree: product, isBangle: Boolean(bangle) });
       }
 
-      const soldLines = quotes.map(({ line, saree }) => {
+      const soldLines = quotes.map(({ line, saree, isBangle }) => {
         if (!saree) {
           return {
             sareeId: '',
@@ -495,12 +523,12 @@ async function createInvoice(input, staff, meta = {}) {
           sareeId: saree.id,
           productCode: saree.productCode || '',
           title: saree.title,
-          weave: saree.weave || '',
-          fabric: saree.fabric || '',
+          weave: saree.weave || saree.motif || '',
+          fabric: saree.fabric || saree.material || '',
           price: saree.price,
           mrp: saree.mrp,
           quantity: line.quantity,
-          hsnCode: '5007',
+          hsnCode: isBangle ? '7117' : '5007',
           discount: 0,
           subtotal: roundMoney(saree.price * line.quantity),
           image: saree.flatImageUrl || saree.images?.[0]?.url || '',
@@ -732,44 +760,67 @@ async function discardHeld(id, staff) {
 }
 
 async function soldOutProducts(query = {}) {
-  const filter = { deletedAt: null, stockQuantity: { $lte: 0 } };
-  if (query.category && query.category !== 'all') filter.category = query.category;
+  const sareeFilter = { deletedAt: null, stockQuantity: { $lte: 0 } };
+  const bangleFilter = { deletedAt: null, stockQuantity: { $lte: 0 } };
+  if (query.category && query.category !== 'all') {
+    sareeFilter.category = query.category;
+    if (query.category !== 'bangles') bangleFilter.category = query.category;
+  }
   if (query.search) {
     const term = query.search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-    filter.$or = ['title', 'productCode', 'weave', 'fabric'].map((field) => ({
+    sareeFilter.$or = ['title', 'productCode', 'weave', 'fabric'].map((field) => ({
+      [field]: { $regex: term, $options: 'i' },
+    }));
+    bangleFilter.$or = ['title', 'productCode', 'motif', 'material'].map((field) => ({
       [field]: { $regex: term, $options: 'i' },
     }));
   }
-  const rows = await Saree.find(filter).sort({ updatedAt: -1 }).limit(80).lean();
-  const invoices = await Invoice.find({ status: 'completed' }).sort({ createdAt: -1 }).limit(200).lean();
-  return rows.map((saree) => {
-    const related = invoices.find((invoice) => (invoice.items || []).some((item) => item.sareeId === saree.id));
+  const [sareeRows, bangleRows, invoices] = await Promise.all([
+    query.category === 'bangles' ? [] : Saree.find(sareeFilter).sort({ updatedAt: -1 }).limit(80).lean(),
+    Bangle.find(bangleFilter).sort({ updatedAt: -1 }).limit(40).lean(),
+    Invoice.find({ status: 'completed' }).sort({ createdAt: -1 }).limit(200).lean(),
+  ]);
+  const rows = [
+    ...sareeRows.map((row) => ({ ...row, productType: 'saree' })),
+    ...bangleRows.map((row) => ({ ...row, productType: 'bangle' })),
+  ];
+  return rows.map((item) => {
+    const related = invoices.find((invoice) => (invoice.items || []).some((line) => line.sareeId === item.id));
     return {
-      ...presentProduct(saree),
-      soldOutAt: related?.createdAt || saree.updatedAt,
+      ...presentProduct(item),
+      soldOutAt: related?.createdAt || item.updatedAt,
       relatedInvoice: related ? presentInvoice(related) : null,
     };
   });
 }
 
-async function restockProduct(sareeId, quantity, staff) {
-  const saree = await Saree.findOneAndUpdate(
-    { id: sareeId, deletedAt: null },
+async function restockProduct(productId, quantity, staff) {
+  let doc = await Saree.findOneAndUpdate(
+    { id: productId, deletedAt: null },
     { $inc: { stockQuantity: quantity } },
     { returnDocument: 'after' },
   );
-  if (!saree) throw new ApiError(404, 'RESOURCE_NOT_FOUND', 'Saree not found.');
-  saree.stockStatus = stockLabel(saree.stockQuantity);
-  await saree.save();
+  let resource = 'sarees';
+  if (!doc) {
+    doc = await Bangle.findOneAndUpdate(
+      { id: productId, deletedAt: null },
+      { $inc: { stockQuantity: quantity } },
+      { returnDocument: 'after' },
+    );
+    resource = 'bangles';
+  }
+  if (!doc) throw new ApiError(404, 'RESOURCE_NOT_FOUND', 'Product not found.');
+  doc.stockStatus = stockLabel(doc.stockQuantity);
+  await doc.save();
   await recordAudit({
     action: 'INVENTORY_RESTOCK',
-    resource: 'sarees',
-    resourceId: saree.id,
-    description: `Restocked "${saree.title}" with +${quantity}. Current stock: ${saree.stockQuantity}`,
+    resource,
+    resourceId: doc.id,
+    description: `Restocked "${doc.title}" with +${quantity}. Current stock: ${doc.stockQuantity}`,
     actorId: String(staff._id),
     actorName: staff.name,
   });
-  return { saree: presentProduct(saree), newStock: saree.stockQuantity };
+  return { saree: presentProduct(doc), newStock: doc.stockQuantity };
 }
 
 async function lookupCustomer(phone) {

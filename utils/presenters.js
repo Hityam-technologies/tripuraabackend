@@ -111,4 +111,81 @@ function presentCategory(doc) {
   };
 }
 
-module.exports = { presentSaree, presentCategory, cleanFeatures, legacyLinesFromFeatures };
+function presentBangle(doc, { admin = false } = {}) {
+  const images = [...(doc.images || [])].sort((a, b) => {
+    if (Boolean(a.isPrimary) !== Boolean(b.isPrimary)) return a.isPrimary ? -1 : 1;
+    return (a.sortOrder || 0) - (b.sortOrder || 0);
+  });
+  const primary = images.find((image) => image.isPrimary) || images[0];
+  const imageUrl = catalogImageUrl(primary?.url || doc.flatImageUrl || '', admin);
+  const priceNum = Number(doc.price) || 0;
+  const mrpNum = Number(doc.mrp) || 0;
+  const overlayUrl = doc.overlayImage || '';
+  const stockQty = doc.stockQuantity == null ? 1 : Number(doc.stockQuantity);
+  const payload = {
+    id: doc.id,
+    slug: doc.slug,
+    brand: doc.brand || 'Tripuraa Sangrahah',
+    title: doc.title,
+    productType: 'bangle',
+    price: priceNum > 0 ? formatInr(priceNum) : '',
+    numericPrice: priceNum,
+    mrp: mrpNum > 0 ? formatInr(mrpNum) : '',
+    numericMrp: mrpNum,
+    category: doc.category || 'kada',
+    motif: doc.motif || 'temple',
+    finish: doc.finish || '',
+    material: doc.material || '',
+    description: doc.description || '',
+    productCode: doc.productCode || '',
+    bandThickness: doc.bandThickness || 'medium',
+    thicknessPx: Number(doc.thicknessPx) || 10.5,
+    palette: doc.palette || {},
+    stock: doc.stockStatus || (stockQty <= 0 ? 'Out of Stock' : stockQty <= 2 ? `${stockQty} Left in Stock` : 'In Stock'),
+    stockQuantity: stockQty,
+    inStock: Boolean(doc.isActive !== false && stockQty > 0),
+    images: images.map((image) => ({
+      id: String(image._id),
+      url: catalogImageUrl(image.url, admin),
+      key: admin ? (image.key || '') : undefined,
+      sortOrder: image.sortOrder,
+      isPrimary: Boolean(image.isPrimary),
+    })),
+    image: imageUrl,
+    coverImageUrl: imageUrl,
+    overlayImage: overlayUrl,
+    tryOnOverlayUrl: overlayUrl,
+    overlayKey: admin ? (doc.overlayKey || '') : undefined,
+    isFeatured: Boolean(doc.isFeatured),
+    isActive: doc.isActive !== false,
+    createdAt: doc.createdAt,
+    updatedAt: doc.updatedAt,
+  };
+  if (admin) payload.deletedAt = doc.deletedAt || null;
+  return payload;
+}
+
+function presentBangleCategory(doc, itemCount = null) {
+  const slug = doc.slug || doc.id;
+  return {
+    id: doc.id,
+    slug,
+    label: doc.label,
+    icon: doc.icon || 'ellipse-outline',
+    image: doc.coverImageUrl || '',
+    coverImageUrl: doc.coverImageUrl || '',
+    sortOrder: doc.sortOrder ?? 0,
+    order: doc.sortOrder ?? 0,
+    isActive: doc.isActive !== false,
+    ...(itemCount != null ? { itemCount } : {}),
+  };
+}
+
+module.exports = {
+  presentSaree,
+  presentCategory,
+  presentBangle,
+  presentBangleCategory,
+  cleanFeatures,
+  legacyLinesFromFeatures,
+};

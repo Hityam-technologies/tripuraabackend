@@ -2,7 +2,7 @@ const { ApiError } = require('../utils/ApiError');
 const { pageMeta } = require('../utils/pagination');
 const { publicUser } = require('./auth.service');
 const referral = require('./referral.service');
-const { presentSaree } = require('../utils/presenters');
+const { presentSaree, presentBangle } = require('../utils/presenters');
 const { hashPassword, verifyPassword } = require('./auth.service');
 const { revokeAll } = require('./token.service');
 const { storage } = require('./storage');
@@ -13,6 +13,7 @@ const TryOnJob = require('../models/TryOnJob');
 const SavedTryOnLook = require('../models/SavedTryOnLook');
 const Enquiry = require('../models/Enquiry');
 const Saree = require('../models/Saree');
+const Bangle = require('../models/Bangle');
 const billing = require('./billing.service');
 
 async function getMe(user) {
@@ -72,19 +73,25 @@ async function deleteMe(user) {
 
 async function currentWishlist(userIds) {
   const rows = await Wishlist.find({ userId: { $in: userIds } }).sort({ createdAt: -1 }).lean();
-  const sarees = await Saree.find({
-    id: { $in: [...new Set(rows.map((row) => row.sareeId))] },
-    deletedAt: null,
-    isActive: true,
-  }).lean();
-  const byId = new Map(sarees.map((saree) => [saree.id, saree]));
+  const ids = [...new Set(rows.map((row) => row.sareeId))];
+  const [sarees, bangles] = await Promise.all([
+    Saree.find({ id: { $in: ids }, deletedAt: null, isActive: true }).lean(),
+    Bangle.find({ id: { $in: ids }, deletedAt: null, isActive: true }).lean(),
+  ]);
+  const byId = new Map([
+    ...bangles.map((bangle) => [bangle.id, { doc: bangle, productType: 'bangle' }]),
+    ...sarees.map((saree) => [saree.id, { doc: saree, productType: 'saree' }]),
+  ]);
   const seen = new Set();
   return rows.filter((row) => {
     const key = `${row.userId}:${row.sareeId}`;
     if (seen.has(key) || !byId.has(row.sareeId)) return false;
     seen.add(key);
     return true;
-  }).map((row) => ({ ...row, saree: byId.get(row.sareeId) }));
+  }).map((row) => {
+    const entry = byId.get(row.sareeId);
+    return { ...row, saree: entry.doc, productType: entry.productType };
+  });
 }
 
 async function adminList(query) {
@@ -139,10 +146,20 @@ async function adminGet(id) {
     seenLooks.add(item.sareeId);
     return true;
   });
-  const sareeIds = [...new Set([...currentLooks.map((item) => item.sareeId), ...enquiries.map((item) => item.sareeId)])];
-  const sarees = await Saree.find({ id: { $in: sareeIds } }).lean();
-  const byId = new Map(sarees.map((saree) => [saree.id, saree]));
-  const wishlistSarees = wishlist.map((item) => presentSaree(item.saree));
+  const productIds = [...new Set([...currentLooks.map((item) => item.sareeId), ...enquiries.map((item) => item.sareeId)])];
+  const [sarees, bangles] = await Promise.all([
+    Saree.find({ id: { $in: productIds } }).lean(),
+    Bangle.find({ id: { $in: productIds } }).lean(),
+  ]);
+  const byId = new Map([
+    ...bangles.map((bangle) => [bangle.id, bangle]),
+    ...sarees.map((saree) => [saree.id, saree]),
+  ]);
+  const wishlistSarees = wishlist.map((item) => (
+    item.productType === 'bangle'
+      ? presentBangle(item.saree)
+      : { ...presentSaree(item.saree), productType: 'saree' }
+  ));
   const userLooks = currentLooks.map((item) => {
     const saree = byId.get(item.sareeId);
     const presented = saree ? presentSaree(saree) : null;
