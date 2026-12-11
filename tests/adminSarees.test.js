@@ -31,6 +31,8 @@ describe('admin sarees', () => {
     const created = await request(app).post('/api/v1/admin/sarees').set(auth(admin.token)).send(sareeBody());
     expect(created.status).toBe(201);
     expect(created.body.data.id).toMatch(/^saree-/);
+    expect(created.body.data.numericMrp).toBe(30000);
+    expect(created.body.data.mrp).toBe('₹30,000');
     const id = created.body.data.id;
 
     const clash = await request(app).post('/api/v1/admin/sarees').set(auth(admin.token)).send(sareeBody({ slug: created.body.data.slug }));
@@ -54,6 +56,8 @@ describe('admin sarees', () => {
     });
     expect(updated.status).toBe(200);
     expect(updated.body.data.title).toBe('Updated Kanchipuram');
+    expect(updated.body.data.numericPrice).toBe(26000);
+    expect(updated.body.data.numericMrp).toBe(30000);
     expect(updated.body.data.images[0].url).toBe(photo);
     expect(updated.body.data.productCode).toBe('TSDBGBSR');
     expect(updated.body.data.body).toBe('Dark brown with large gold leaf / paisley buttas');

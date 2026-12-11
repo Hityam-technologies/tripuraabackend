@@ -147,7 +147,7 @@ async function createSaree(input) {
     brand: input.brand || 'Tripuraa Sangrahah',
     title: input.title,
     price: input.numericPrice ?? 0,
-    mrp: input.numericMrp ?? input.numericPrice ?? 0,
+    mrp: input.numericMrp != null ? input.numericMrp : 0,
     weave: input.weave || '',
     fabric: input.fabric || '',
     zari: input.zari || '',

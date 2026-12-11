@@ -230,7 +230,7 @@ async function createBangle(input) {
   const bandThickness = input.bandThickness || 'medium';
   const stockQuantity = input.stockQuantity ?? 1;
   const price = resolvePriceNumber(input, 0);
-  const mrp = input.numericMrp != null ? Number(input.numericMrp) : price;
+  const mrp = input.numericMrp != null ? Number(input.numericMrp) : 0;
 
   const doc = await Bangle.create({
     id: `bangle-${randomToken(6).toLowerCase()}`,
