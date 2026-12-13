@@ -25,7 +25,8 @@ const optionalImageSchema = z.union([
     : { url: value.url, key: value.key || '' };
 });
 
-const bangleWriteSchema = z.object({
+/** Plain object schema — safe for `.partial()` under Zod v4. */
+const bangleWriteBaseSchema = z.object({
   title: z.string().trim().min(2),
   brand: z.string().trim().min(1).optional(),
   slug: z.string().trim().min(2).optional(),
@@ -40,6 +41,7 @@ const bangleWriteSchema = z.object({
   price: z.union([z.coerce.number().nonnegative(), z.string()]).optional(),
   listingType: z.enum(['individual', 'set']).optional(),
   pieceCount: z.coerce.number().int().min(1).max(24).optional(),
+  alsoAvailableIndividually: z.boolean().optional(),
   perPiecePrice: z.coerce.number().nonnegative().optional(),
   numericPerPiecePrice: z.coerce.number().nonnegative().optional(),
   bandThickness: z.enum(['thin', 'medium', 'kada']).optional(),
@@ -55,18 +57,43 @@ const bangleWriteSchema = z.object({
   overlayKey: z.string().trim().max(160).optional(),
   isFeatured: z.boolean().optional(),
   isActive: z.boolean().optional(),
-}).superRefine((data, ctx) => {
-  if (data.listingType === 'set') {
-    const count = data.pieceCount == null ? null : Number(data.pieceCount);
-    if (count == null || !Number.isFinite(count) || count < 2 || count > 24) {
+});
+
+function refineBangleListing(data, ctx) {
+  if (data.listingType !== 'set') return;
+  const count = data.pieceCount == null ? null : Number(data.pieceCount);
+  if (count == null || !Number.isFinite(count) || count < 2 || count > 24) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ['pieceCount'],
+      message: 'A set must include between 2 and 24 bangles.',
+    });
+  }
+  if (data.alsoAvailableIndividually) {
+    const perPiece =
+      data.numericPerPiecePrice != null
+        ? Number(data.numericPerPiecePrice)
+        : data.perPiecePrice != null
+          ? Number(data.perPiecePrice)
+          : 0;
+    if (!Number.isFinite(perPiece) || perPiece <= 0) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        path: ['pieceCount'],
-        message: 'A set must include between 2 and 24 bangles.',
+        path: ['numericPerPiecePrice'],
+        message: 'Enter a per-bangle price when the set is also sold individually.',
       });
     }
   }
-});
+}
+
+/** Create / full write — includes set listing rules. */
+const bangleWriteSchema = bangleWriteBaseSchema.superRefine(refineBangleListing);
+
+/**
+ * Update body — Zod v4 forbids `.partial()` after `superRefine`, so we partial the
+ * base object first, then re-apply the same listing rules.
+ */
+const bangleUpdateSchema = bangleWriteBaseSchema.partial().superRefine(refineBangleListing);
 
 const publicBangleQuery = paginationSchema(20).extend({
   category: z.string().optional(),
@@ -106,7 +133,9 @@ const bangleCategoryReorderSchema = z.object({
 });
 
 module.exports = {
+  bangleWriteBaseSchema,
   bangleWriteSchema,
+  bangleUpdateSchema,
   publicBangleQuery,
   adminBangleQuery,
   bulkBangleSchema,

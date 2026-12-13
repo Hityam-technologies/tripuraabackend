@@ -1,13 +1,17 @@
 const { z } = require('zod');
 const { objectId, paginationSchema } = require('./common.schema');
 
+const purchaseModeSchema = z.enum(['set', 'piece']).optional();
+
 const cartItemSchema = z.object({
   productId: z.string().trim().min(1).max(80),
   quantity: z.coerce.number().int().min(1).max(20).optional().default(1),
+  purchaseMode: purchaseModeSchema,
 });
 
 const quantitySchema = z.object({
   quantity: z.coerce.number().int().min(0).max(20),
+  purchaseMode: purchaseModeSchema,
 });
 
 const productParamSchema = z.object({

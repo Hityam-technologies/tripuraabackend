@@ -58,6 +58,8 @@ function briefBangle(row) {
     listingType === 'set'
       ? Math.min(24, Math.max(2, Number.isFinite(pieceCountRaw) ? pieceCountRaw : 2))
       : 1;
+  const alsoAvailableIndividually =
+    listingType === 'set' && Boolean(row.alsoAvailableIndividually);
   return {
     id: row.id,
     title: row.title,
@@ -68,7 +70,9 @@ function briefBangle(row) {
     listingType,
     isSet: listingType === 'set',
     pieceCount,
-    numericPerPiecePrice: listingType === 'set' ? (Number(row.perPiecePrice) || 0) : 0,
+    alsoAvailableIndividually,
+    numericPerPiecePrice:
+      alsoAvailableIndividually ? Number(row.perPiecePrice) || 0 : 0,
   };
 }
 

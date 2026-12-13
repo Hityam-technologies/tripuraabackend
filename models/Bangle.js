@@ -24,7 +24,10 @@ const bangleSchema = new mongoose.Schema(
     productCode: { type: String, default: '' },
     price: { type: Number, default: 0, index: true },
     mrp: { type: Number, default: 0 },
-    /** individual = one bangle; set = matched group sold / tried on together */
+    /**
+     * set = normal listing (matched group); individual = single-piece-only listing.
+     * Within a set, alsoAvailableIndividually enables buying one piece too.
+     */
     listingType: {
       type: String,
       enum: ['individual', 'set'],
@@ -33,7 +36,12 @@ const bangleSchema = new mongoose.Schema(
     },
     /** How many pieces are in this listing (always 1 for individual) */
     pieceCount: { type: Number, default: 1, min: 1, max: 24 },
-    /** Optional per-piece price shown alongside the set selling price */
+    /**
+     * When listingType is "set": customers can also buy a single piece
+     * at perPiecePrice (set remains the normal / default way it is sold).
+     */
+    alsoAvailableIndividually: { type: Boolean, default: false },
+    /** Per-piece price (set listings; used when also sold individually) */
     perPiecePrice: { type: Number, default: 0 },
     bandThickness: { type: String, enum: ['thin', 'medium', 'kada'], default: 'medium' },
     thicknessPx: { type: Number, default: 10.5 },

@@ -3,9 +3,33 @@ const { sendOk } = require('../../utils/ApiError');
 const commerce = require('../../services/commerce.service');
 
 const cart = asyncHandler(async (req, res) => sendOk(res, await commerce.getCart(req.user)));
-const addItem = asyncHandler(async (req, res) => sendOk(res, await commerce.addItem(req.user, req.body.productId, req.body.quantity)));
-const setQuantity = asyncHandler(async (req, res) => sendOk(res, await commerce.setQuantity(req.user, req.paramsData.productId, req.body.quantity)));
-const removeItem = asyncHandler(async (req, res) => sendOk(res, await commerce.removeItem(req.user, req.paramsData.productId)));
+const addItem = asyncHandler(async (req, res) =>
+  sendOk(
+    res,
+    await commerce.addItem(req.user, req.body.productId, req.body.quantity, req.body.purchaseMode),
+  ),
+);
+const setQuantity = asyncHandler(async (req, res) =>
+  sendOk(
+    res,
+    await commerce.setQuantity(
+      req.user,
+      req.paramsData.productId,
+      req.body.quantity,
+      req.body.purchaseMode,
+    ),
+  ),
+);
+const removeItem = asyncHandler(async (req, res) =>
+  sendOk(
+    res,
+    await commerce.removeItem(
+      req.user,
+      req.paramsData.productId,
+      req.query.purchaseMode || req.body?.purchaseMode,
+    ),
+  ),
+);
 const clear = asyncHandler(async (req, res) => sendOk(res, await commerce.clearCart(req.user)));
 
 const addresses = asyncHandler(async (req, res) => sendOk(res, await commerce.listAddresses(req.user)));

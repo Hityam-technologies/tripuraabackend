@@ -128,7 +128,12 @@ function presentBangle(doc, { admin = false } = {}) {
     listingType === 'set'
       ? Math.min(24, Math.max(2, Number.isFinite(pieceCountRaw) && pieceCountRaw >= 2 ? pieceCountRaw : 2))
       : 1;
-  const perPieceNum = Number(doc.perPiecePrice) || 0;
+  const alsoAvailableIndividually =
+    listingType === 'set' && Boolean(doc.alsoAvailableIndividually);
+  const perPieceNum =
+    alsoAvailableIndividually && Number(doc.perPiecePrice) > 0
+      ? Number(doc.perPiecePrice)
+      : 0;
   const payload = {
     id: doc.id,
     slug: doc.slug,
@@ -138,12 +143,13 @@ function presentBangle(doc, { admin = false } = {}) {
     listingType,
     isSet: listingType === 'set',
     pieceCount,
+    alsoAvailableIndividually,
     price: priceNum > 0 ? formatInr(priceNum) : '',
     numericPrice: priceNum,
     mrp: mrpNum > priceNum ? formatInr(mrpNum) : '',
     numericMrp: mrpNum,
-    perPiecePrice: listingType === 'set' && perPieceNum > 0 ? formatInr(perPieceNum) : '',
-    numericPerPiecePrice: listingType === 'set' ? perPieceNum : 0,
+    perPiecePrice: perPieceNum > 0 ? formatInr(perPieceNum) : '',
+    numericPerPiecePrice: perPieceNum,
     category: doc.category || 'kada',
     motif: doc.motif || 'temple',
     finish: doc.finish || '',

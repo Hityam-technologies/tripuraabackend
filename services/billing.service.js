@@ -183,7 +183,12 @@ function presentProduct(doc) {
     listingType,
     isSet: listingType === 'set',
     pieceCount,
-    perPiecePrice: listingType === 'set' ? (Number(doc.perPiecePrice) || 0) : 0,
+    alsoAvailableIndividually:
+      listingType === 'set' && Boolean(doc.alsoAvailableIndividually),
+    perPiecePrice:
+      listingType === 'set' && Boolean(doc.alsoAvailableIndividually)
+        ? (Number(doc.perPiecePrice) || 0)
+        : 0,
     overlayImage: productType === 'bangle' ? (doc.overlayImage || '') : '',
     category: doc.category,
     brand: doc.brand || '',

@@ -15,6 +15,8 @@ const orderItemSchema = new mongoose.Schema(
     listingType: { type: String, default: '' },
     pieceCount: { type: Number, default: 0 },
     perPiecePrice: { type: Number, default: 0 },
+    /** set = full set line; piece = single bangle from a set (or individual listing) */
+    purchaseMode: { type: String, default: '' },
   },
   { _id: false },
 );

@@ -243,13 +243,18 @@ async function createBangle(input) {
     listingType === 'set'
       ? Math.min(24, Math.max(2, Number.isFinite(pieceCountInput) ? pieceCountInput : 2))
       : 1;
+  const alsoAvailableIndividually =
+    listingType === 'set' && Boolean(input.alsoAvailableIndividually);
   const perPieceRaw =
     input.numericPerPiecePrice != null
       ? Number(input.numericPerPiecePrice)
       : input.perPiecePrice != null
         ? Number(input.perPiecePrice)
         : 0;
-  const perPiecePrice = listingType === 'set' && Number.isFinite(perPieceRaw) ? Math.max(0, perPieceRaw) : 0;
+  const perPiecePrice =
+    alsoAvailableIndividually && Number.isFinite(perPieceRaw)
+      ? Math.max(0, perPieceRaw)
+      : 0;
 
   const doc = await Bangle.create({
     id: `bangle-${randomToken(6).toLowerCase()}`,
@@ -266,6 +271,7 @@ async function createBangle(input) {
     mrp,
     listingType,
     pieceCount,
+    alsoAvailableIndividually,
     perPiecePrice,
     bandThickness,
     thicknessPx: input.thicknessPx ?? thicknessForBand(bandThickness),
@@ -328,10 +334,24 @@ async function updateBangle(id, input) {
       listingType === 'set'
         ? Math.min(24, Math.max(2, Number.isFinite(pieceCountInput) ? pieceCountInput : 2))
         : 1;
-    if (listingType !== 'set') doc.perPiecePrice = 0;
+    if (listingType !== 'set') {
+      doc.perPiecePrice = 0;
+      doc.alsoAvailableIndividually = false;
+    }
+  }
+  if (input.alsoAvailableIndividually != null || input.listingType != null) {
+    doc.alsoAvailableIndividually =
+      doc.listingType === 'set' && Boolean(
+        input.alsoAvailableIndividually != null
+          ? input.alsoAvailableIndividually
+          : doc.alsoAvailableIndividually,
+      );
+    if (!doc.alsoAvailableIndividually) {
+      doc.perPiecePrice = 0;
+    }
   }
   if (input.numericPerPiecePrice != null || input.perPiecePrice != null) {
-    if (doc.listingType === 'set') {
+    if (doc.listingType === 'set' && doc.alsoAvailableIndividually) {
       const raw =
         input.numericPerPiecePrice != null
           ? Number(input.numericPerPiecePrice)
@@ -427,6 +447,7 @@ async function duplicateBangle(id) {
     numericMrp: doc.mrp,
     listingType: doc.listingType === 'set' ? 'set' : 'individual',
     pieceCount: doc.pieceCount,
+    alsoAvailableIndividually: Boolean(doc.alsoAvailableIndividually),
     numericPerPiecePrice: doc.perPiecePrice,
     bandThickness: doc.bandThickness,
     thicknessPx: doc.thicknessPx,

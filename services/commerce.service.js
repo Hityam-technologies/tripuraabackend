@@ -2,6 +2,7 @@ const mongoose = require('mongoose');
 const { ApiError } = require('../utils/ApiError');
 const { pageMeta } = require('../utils/pagination');
 const { presentSaree, presentBangle } = require('../utils/presenters');
+const banglePricing = require('../utils/banglePricing');
 const { getOrCreate, presentConfig } = require('./systemConfig.service');
 const { recordAudit } = require('./audit.service');
 const Saree = require('../models/Saree');
@@ -200,6 +201,10 @@ function presentOrder(order, avatarUrl = '') {
       image: item.image || null,
       fabric: item.fabric || '',
       weave: item.weave || '',
+      listingType: item.listingType || '',
+      pieceCount: item.pieceCount || 0,
+      perPiecePrice: item.perPiecePrice || 0,
+      purchaseMode: item.purchaseMode || '',
     })),
     shippingAddress: order.shippingAddress || {},
     trackingSteps: trackingSteps(order.status),
@@ -249,17 +254,20 @@ async function loadLines(userId, session) {
         productType: 'saree',
         inStock: Boolean(saree.isActive),
         quantity: row.quantity,
+        purchaseMode: 'set',
       };
     }
     const bangle = bangleMap.get(row.sareeId) || null;
     const stockQty = bangle?.stockQuantity == null ? 1 : Number(bangle.stockQuantity);
     const inStock = Boolean(bangle && bangle.isActive && stockQty > 0);
+    const purchaseMode = banglePricing.resolvePurchaseMode(bangle, row.purchaseMode);
     return {
       row,
       saree: bangle,
       productType: 'bangle',
       inStock,
       quantity: row.quantity,
+      purchaseMode,
     };
   });
 }
@@ -270,24 +278,53 @@ async function orderQuantityLimit() {
 
 async function presentCart(lines) {
   const maxOrderQuantity = await orderQuantityLimit();
-  const items = lines.map(({ row, saree, productType = 'saree', inStock, quantity }) => {
+  const items = lines.map(({ row, saree, productType = 'saree', inStock, quantity, purchaseMode }) => {
     const product = saree
       ? (productType === 'bangle' ? presentBangle(saree) : presentSaree(saree))
       : null;
+    const mode =
+      productType === 'bangle'
+        ? banglePricing.resolvePurchaseMode(saree, purchaseMode || row.purchaseMode)
+        : 'set';
+    const unit =
+      productType === 'bangle'
+        ? banglePricing.unitPrice(saree, mode)
+        : saree
+          ? Number(saree.price) || 0
+          : 0;
+    const lineId =
+      productType === 'bangle' ? `${row.sareeId}::${mode}` : row.sareeId;
+    const enrichedProduct = product
+      ? {
+          ...product,
+          purchaseMode: mode,
+          numericPrice: unit,
+          price: unit > 0
+            ? (productType === 'bangle' && mode === 'piece' && product.perPiecePrice
+              ? product.perPiecePrice
+              : product.price || `₹${unit}`)
+            : product.price || '',
+          purchaseLabel:
+            productType === 'bangle'
+              ? banglePricing.purchaseLabel(saree, mode)
+              : '',
+        }
+      : null;
     return {
-      id: row.sareeId,
+      id: lineId,
       productId: row.sareeId,
+      purchaseMode: mode,
       productType: product ? productType : 'saree',
       title: saree?.title || 'Unavailable item',
       productCode: saree?.productCode || '',
-      price: saree ? (Number(saree.price) || 0) : 0,
+      price: unit,
       quantity,
       stockQuantity: null,
       image: product?.image || null,
       fabric: saree?.fabric || saree?.material || '',
       weave: saree?.weave || saree?.motif || '',
       inStock,
-      product,
+      product: enrichedProduct,
     };
   });
   const subtotal = items.filter((item) => item.inStock).reduce((sum, item) => sum + item.price * item.quantity, 0);
@@ -305,7 +342,7 @@ async function getCart(user) {
   return presentCart(await loadLines(user._id));
 }
 
-async function addItem(user, productId, quantity) {
+async function addItem(user, productId, quantity, purchaseMode) {
   const cap = await orderQuantityLimit();
   const qty = Math.min(cap, Math.max(1, Number(quantity) || 1));
   const saree = await Saree.findOne({ id: productId, deletedAt: null, isActive: true });
@@ -315,32 +352,77 @@ async function addItem(user, productId, quantity) {
   if (!item || bangleOutOfStock) {
     throw new ApiError(409, 'OUT_OF_STOCK', 'This item is not available to add.');
   }
-  const existing = await CartItem.findOne({ userId: user._id, sareeId: productId });
+  const mode = bangle
+    ? banglePricing.resolvePurchaseMode(bangle, purchaseMode)
+    : 'set';
+  if (purchaseMode === 'piece' && bangle && !banglePricing.canBuyPiece(bangle) && bangle.listingType === 'set') {
+    throw new ApiError(
+      400,
+      'PIECE_NOT_AVAILABLE',
+      'This set is not sold as individual pieces.',
+    );
+  }
+  const modeFilter =
+    mode === 'piece'
+      ? { purchaseMode: 'piece' }
+      : { $or: [{ purchaseMode: 'set' }, { purchaseMode: { $exists: false } }, { purchaseMode: null }] };
+  const existing = await CartItem.findOne({
+    userId: user._id,
+    sareeId: productId,
+    ...modeFilter,
+  });
   const nextQty = Math.min(cap, (existing?.quantity || 0) + qty);
   if (existing) {
     existing.quantity = nextQty;
+    existing.purchaseMode = mode;
     await existing.save();
   } else {
-    await CartItem.create({ userId: user._id, sareeId: productId, quantity: nextQty });
+    await CartItem.create({
+      userId: user._id,
+      sareeId: productId,
+      quantity: nextQty,
+      purchaseMode: mode,
+    });
   }
   return getCart(user);
 }
 
-async function setQuantity(user, productId, quantity) {
+async function setQuantity(user, productId, quantity, purchaseMode) {
   const requested = Math.floor(Number(quantity));
+  const bangle = await Bangle.findOne({ id: productId, deletedAt: null }).lean();
+  const mode = bangle
+    ? banglePricing.resolvePurchaseMode(bangle, purchaseMode)
+    : (purchaseMode === 'piece' ? 'piece' : 'set');
+  const modeFilter =
+    mode === 'piece'
+      ? { purchaseMode: 'piece' }
+      : { $or: [{ purchaseMode: 'set' }, { purchaseMode: { $exists: false } }, { purchaseMode: null }] };
   if (!Number.isFinite(requested) || requested <= 0) {
-    await CartItem.deleteOne({ userId: user._id, sareeId: productId });
+    await CartItem.deleteOne({ userId: user._id, sareeId: productId, ...modeFilter });
     return getCart(user);
   }
-  const existing = await CartItem.findOne({ userId: user._id, sareeId: productId });
-  if (!existing) throw new ApiError(404, 'NOT_IN_CART', 'That saree is not in the bag.');
+  const existing = await CartItem.findOne({
+    userId: user._id,
+    sareeId: productId,
+    ...modeFilter,
+  });
+  if (!existing) throw new ApiError(404, 'NOT_IN_CART', 'That item is not in the bag.');
   existing.quantity = Math.min(await orderQuantityLimit(), requested);
+  existing.purchaseMode = mode;
   await existing.save();
   return getCart(user);
 }
 
-async function removeItem(user, productId) {
-  await CartItem.deleteOne({ userId: user._id, sareeId: productId });
+async function removeItem(user, productId, purchaseMode) {
+  const bangle = await Bangle.findOne({ id: productId, deletedAt: null }).lean();
+  const mode = bangle
+    ? banglePricing.resolvePurchaseMode(bangle, purchaseMode)
+    : (purchaseMode === 'piece' ? 'piece' : 'set');
+  const modeFilter =
+    mode === 'piece'
+      ? { purchaseMode: 'piece' }
+      : { $or: [{ purchaseMode: 'set' }, { purchaseMode: { $exists: false } }, { purchaseMode: null }] };
+  await CartItem.deleteOne({ userId: user._id, sareeId: productId, ...modeFilter });
   return getCart(user);
 }
 
@@ -469,7 +551,13 @@ async function placeOrder(user, input) {
   return withTransaction(async (session) => {
     const lines = (await loadLines(user._id, session)).filter((line) => line.inStock);
     if (!lines.length) throw new ApiError(400, 'CART_EMPTY', 'Add a saree before placing an order.');
-    const subtotal = lines.reduce((sum, line) => sum + line.saree.price * line.quantity, 0);
+    const subtotal = lines.reduce((sum, line) => {
+      const unit =
+        line.productType === 'bangle'
+          ? banglePricing.unitPrice(line.saree, line.purchaseMode)
+          : Number(line.saree.price) || 0;
+      return sum + unit * line.quantity;
+    }, 0);
     const earlierOrders = await priorOrderCount(user._id, session);
     let discountAmount = 0;
     let promoCode = '';
@@ -499,12 +587,20 @@ async function placeOrder(user, input) {
           ? presentBangle(line.saree)
           : presentSaree(line.saree);
         const isBangleSet = line.productType === 'bangle' && line.saree.listingType === 'set';
+        const mode =
+          line.productType === 'bangle'
+            ? banglePricing.resolvePurchaseMode(line.saree, line.purchaseMode)
+            : '';
+        const unit =
+          line.productType === 'bangle'
+            ? banglePricing.unitPrice(line.saree, mode)
+            : Number(line.saree.price) || 0;
         return {
           sareeId: line.saree.id,
           productType: line.productType || 'saree',
           title: line.saree.title,
           productCode: line.saree.productCode || '',
-          price: line.saree.price,
+          price: unit,
           quantity: line.quantity,
           image: presented.image || '',
           fabric: line.saree.fabric || line.saree.material || '',
@@ -512,6 +608,7 @@ async function placeOrder(user, input) {
           listingType: isBangleSet ? 'set' : (line.productType === 'bangle' ? 'individual' : ''),
           pieceCount: isBangleSet ? (Number(line.saree.pieceCount) || 0) : 0,
           perPiecePrice: isBangleSet ? (Number(line.saree.perPiecePrice) || 0) : 0,
+          purchaseMode: mode,
         };
       }),
       subtotal,
