@@ -498,6 +498,7 @@ async function placeOrder(user, input) {
         const presented = line.productType === 'bangle'
           ? presentBangle(line.saree)
           : presentSaree(line.saree);
+        const isBangleSet = line.productType === 'bangle' && line.saree.listingType === 'set';
         return {
           sareeId: line.saree.id,
           productType: line.productType || 'saree',
@@ -508,6 +509,9 @@ async function placeOrder(user, input) {
           image: presented.image || '',
           fabric: line.saree.fabric || line.saree.material || '',
           weave: line.saree.weave || line.saree.motif || '',
+          listingType: isBangleSet ? 'set' : (line.productType === 'bangle' ? 'individual' : ''),
+          pieceCount: isBangleSet ? (Number(line.saree.pieceCount) || 0) : 0,
+          perPiecePrice: isBangleSet ? (Number(line.saree.perPiecePrice) || 0) : 0,
         };
       }),
       subtotal,

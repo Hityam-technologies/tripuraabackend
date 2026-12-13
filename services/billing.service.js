@@ -164,11 +164,27 @@ function presentProduct(doc) {
   const images = [...(doc.images || [])].sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0));
   const urls = images.map((image) => image.url).filter(Boolean);
   if (!urls.length && doc.flatImageUrl) urls.push(doc.flatImageUrl);
+  const productType = doc.productType || (doc.motif ? 'bangle' : 'saree');
+  const listingType =
+    productType === 'bangle'
+      ? (doc.listingType === 'set' ? 'set' : 'individual')
+      : '';
+  const pieceCount =
+    listingType === 'set'
+      ? Math.min(24, Math.max(2, Number(doc.pieceCount) || 2))
+      : listingType === 'individual'
+        ? 1
+        : 0;
   return {
     id: doc.id,
     title: doc.title,
     productCode: doc.productCode || '',
-    productType: doc.productType || (doc.motif ? 'bangle' : 'saree'),
+    productType,
+    listingType,
+    isSet: listingType === 'set',
+    pieceCount,
+    perPiecePrice: listingType === 'set' ? (Number(doc.perPiecePrice) || 0) : 0,
+    overlayImage: productType === 'bangle' ? (doc.overlayImage || '') : '',
     category: doc.category,
     brand: doc.brand || '',
     weave: doc.weave || doc.motif || '',

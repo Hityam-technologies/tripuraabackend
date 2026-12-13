@@ -21,10 +21,52 @@ function customerFilter(extra = {}) {
   return { isActive: true, deletedAt: null, ...extra };
 }
 
+// A story photo for the All circle. It is not the same picture as Kanchipuram.
+const DEFAULT_ALL_COVER = 'https://ik.imagekit.io/nxpryzx7sz/categories/1797056691969-7ddf2be406a36091_5Pq2TwESt.jpg';
+
+function storyOrder(rows) {
+  return [...rows].sort((a, b) => {
+    if (a.id === 'all') return -1;
+    if (b.id === 'all') return 1;
+    return (a.sortOrder || 0) - (b.sortOrder || 0);
+  });
+}
+
+function assertWeaveCategory(category) {
+  if (String(category || '').toLowerCase() === 'all') {
+    throw new ApiError(400, 'VALIDATION_ERROR', 'Choose a weave category. All is the story circle that shows every weave.');
+  }
+}
+
 async function listCategories(activeOnly = true) {
   const filter = activeOnly ? { isActive: true } : {};
-  const rows = await Category.find(filter).sort({ sortOrder: 1 }).lean();
-  return rows.map(presentCategory);
+  const rows = await Category.find(filter).sort({ sortOrder: 1, label: 1 }).lean();
+  return storyOrder(rows).map(presentCategory);
+}
+
+async function ensureAllCategory() {
+  const existing = await Category.findOne({ id: 'all' });
+  if (!existing) {
+    const doc = await Category.create({
+      id: 'all',
+      label: 'All',
+      coverImageUrl: DEFAULT_ALL_COVER,
+      sortOrder: 0,
+      isActive: true,
+    });
+    return presentCategory(doc.toObject());
+  }
+  let dirty = false;
+  if (!existing.coverImageUrl) {
+    existing.coverImageUrl = DEFAULT_ALL_COVER;
+    dirty = true;
+  }
+  if (!existing.label) {
+    existing.label = 'All';
+    dirty = true;
+  }
+  if (dirty) await existing.save();
+  return presentCategory(existing.toObject());
 }
 
 async function listSarees(query) {
@@ -140,6 +182,7 @@ async function createSaree(input) {
       pallu: input.pallu || '',
       blouse: input.blouse || '',
     };
+  assertWeaveCategory(input.category);
   const doc = await Saree.create({
     id: `saree-${randomToken(6).toLowerCase()}`,
     slug,
@@ -179,6 +222,7 @@ async function createSaree(input) {
 async function updateSaree(id, input) {
   const doc = await Saree.findOne({ id });
   if (!doc) throw new ApiError(404, 'RESOURCE_NOT_FOUND', `Saree with ID '${id}' was not found.`);
+  assertWeaveCategory(input.category);
   const before = presentSaree(doc.toObject(), { admin: true });
   if (input.slug && input.slug !== doc.slug) {
     const clash = await Saree.findOne({ slug: input.slug, id: { $ne: id } });
@@ -432,7 +476,9 @@ async function updateCategory(id, input) {
   if (!doc) throw new ApiError(404, 'RESOURCE_NOT_FOUND', 'Category not found.');
   const before = presentCategory(doc.toObject());
   if (input.label != null) doc.label = input.label;
-  if (input.coverImageUrl != null) doc.coverImageUrl = input.coverImageUrl;
+  if (input.coverImageUrl != null) {
+    doc.coverImageUrl = input.coverImageUrl || (doc.id === 'all' ? DEFAULT_ALL_COVER : '');
+  }
   if (input.isActive != null) doc.isActive = input.isActive;
   if (input.sortOrder != null) doc.sortOrder = input.sortOrder;
   await doc.save();
@@ -448,8 +494,11 @@ async function deleteCategory(id) {
 }
 
 async function reorderCategories(order) {
-  for (let index = 0; index < order.length; index += 1) {
-    await Category.updateOne({ id: order[index] }, { $set: { sortOrder: index + 1 } });
+  const hasAll = await Category.exists({ id: 'all' });
+  const rest = order.filter((id) => id !== 'all');
+  const next = hasAll ? ['all', ...rest] : rest;
+  for (let index = 0; index < next.length; index += 1) {
+    await Category.updateOne({ id: next[index] }, { $set: { sortOrder: index } });
   }
   return listCategories(false);
 }
@@ -495,6 +544,7 @@ async function ensureBanglesSetup() {
 
 module.exports = {
   listCategories,
+  ensureAllCategory,
   listSarees,
   getSaree,
   adminList,

@@ -12,8 +12,33 @@ function signatureOf(skinToneId, stackIds) {
 function leadTitle(rows, stackIds) {
   const first = rows.find((row) => row.id === stackIds[0]);
   if (!first) return 'Wrist stack';
-  if (stackIds.length === 1) return first.title;
+  if (stackIds.length === 1) {
+    if (first.listingType === 'set') {
+      const n = Number(first.pieceCount) || 2;
+      return `${first.title} (set of ${n})`;
+    }
+    return first.title;
+  }
   return `${first.title} +${stackIds.length - 1}`;
+}
+
+/**
+ * Accept either legacy stackIds or full slots with optional wrist placement.
+ */
+function normalizeSlots(input) {
+  if (Array.isArray(input.slots) && input.slots.length > 0) {
+    return input.slots.slice(0, 9).map((slot) => {
+      const next = { bangleId: String(slot.bangleId) };
+      if (typeof slot.wristX === 'number' && Number.isFinite(slot.wristX)) {
+        next.wristX = slot.wristX;
+      }
+      if (typeof slot.wristY === 'number' && Number.isFinite(slot.wristY)) {
+        next.wristY = slot.wristY;
+      }
+      return next;
+    });
+  }
+  return (input.stackIds || []).slice(0, 9).map((id) => ({ bangleId: String(id) }));
 }
 
 async function loadStack(stackIds) {
@@ -27,25 +52,41 @@ async function loadStack(stackIds) {
 
 function briefBangle(row) {
   const image = [...(row.images || [])].sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0))[0];
+  const listingType = row.listingType === 'set' ? 'set' : 'individual';
+  const pieceCountRaw = Number(row.pieceCount);
+  const pieceCount =
+    listingType === 'set'
+      ? Math.min(24, Math.max(2, Number.isFinite(pieceCountRaw) ? pieceCountRaw : 2))
+      : 1;
   return {
     id: row.id,
     title: row.title,
     category: row.category || '',
     numericPrice: Number(row.price) || 0,
     image: image?.url || row.flatImageUrl || '',
+    overlayImage: row.overlayImage || '',
+    listingType,
+    isSet: listingType === 'set',
+    pieceCount,
+    numericPerPiecePrice: listingType === 'set' ? (Number(row.perPiecePrice) || 0) : 0,
   };
 }
 
 function presentLook(doc, rows) {
   const byId = new Map((rows || []).map((row) => [row.id, row]));
+  const stackIds = doc.stackIds || [];
+  const slots = Array.isArray(doc.slots) && doc.slots.length
+    ? doc.slots
+    : stackIds.map((id) => ({ bangleId: id }));
   return {
     id: String(doc._id),
     signature: doc.signature,
     title: doc.title,
-    stackIds: doc.stackIds,
+    stackIds,
+    slots,
     skinToneId: doc.skinToneId,
     createdAt: doc.createdAt,
-    bangles: (doc.stackIds || []).map((id) => byId.get(id)).filter(Boolean).map(briefBangle),
+    bangles: stackIds.map((id) => byId.get(id)).filter(Boolean).map(briefBangle),
   };
 }
 
@@ -78,32 +119,42 @@ async function listLooks(user) {
 }
 
 async function saveLook(user, input) {
-  const rows = await loadStack(input.stackIds);
-  const signature = signatureOf(input.skinToneId, input.stackIds);
+  const slots = normalizeSlots(input);
+  const stackIds = slots.map((slot) => slot.bangleId);
+  const rows = await loadStack(stackIds);
+  const signature = signatureOf(input.skinToneId, stackIds);
   const existing = await BangleStudioLook.findOne({ userId: user._id, signature });
   if (existing) {
+    // Refresh placement if the same set of bangles is saved again
+    existing.slots = slots;
+    existing.stackIds = stackIds;
+    existing.skinToneId = input.skinToneId || existing.skinToneId;
+    if (input.title) existing.title = input.title;
+    await existing.save();
     return { created: false, look: presentLook(existing, rows) };
   }
-  const title = input.title || leadTitle(rows, input.stackIds);
+  const title = input.title || leadTitle(rows, stackIds);
   const doc = await BangleStudioLook.create({
     userId: user._id,
     signature,
     title,
-    stackIds: input.stackIds,
+    stackIds,
+    slots,
     skinToneId: input.skinToneId,
   });
   await BangleStudioEvent.create({
     userId: user._id,
     type: 'save',
-    stackIds: input.stackIds,
-    stackSize: input.stackIds.length,
+    stackIds,
+    slots,
+    stackSize: stackIds.length,
     skinToneId: input.skinToneId,
     category: rows[0]?.category || '',
   });
   await rememberCustomer(user, {
     set: {
       lastVisitAt: new Date(),
-      lastStackSize: input.stackIds.length,
+      lastStackSize: stackIds.length,
       favoriteCategory: rows[0]?.category || '',
     },
     inc: { looksSaved: 1 },
@@ -119,6 +170,7 @@ async function deleteLook(user, lookId) {
     userId: user._id,
     type: 'unsave',
     stackIds: doc.stackIds,
+    slots: doc.slots || [],
     stackSize: doc.stackIds.length,
     skinToneId: doc.skinToneId,
   });
@@ -134,24 +186,27 @@ async function deleteLook(user, lookId) {
 }
 
 async function recordSession(user, input) {
-  const rows = await loadStack(input.stackIds);
+  const slots = normalizeSlots(input);
+  const stackIds = slots.map((slot) => slot.bangleId);
+  const rows = await loadStack(stackIds);
   await BangleStudioEvent.create({
     userId: user._id,
     type: 'session',
-    stackIds: input.stackIds,
-    stackSize: input.stackIds.length,
+    stackIds,
+    slots,
+    stackSize: stackIds.length,
     skinToneId: input.skinToneId,
     category: rows[0]?.category || '',
   });
   await rememberCustomer(user, {
     set: {
       lastVisitAt: new Date(),
-      lastStackSize: input.stackIds.length,
+      lastStackSize: stackIds.length,
       favoriteCategory: rows[0]?.category || '',
     },
     inc: { sessions: 1 },
   });
-  return { recorded: true, stackSize: input.stackIds.length };
+  return { recorded: true, stackSize: stackIds.length };
 }
 
 function presentSummary(row) {
@@ -205,6 +260,8 @@ async function popularBangles() {
     id: row._id,
     title: byId.get(row._id)?.title || row._id,
     category: byId.get(row._id)?.category || '',
+    listingType: byId.get(row._id)?.listingType === 'set' ? 'set' : 'individual',
+    pieceCount: byId.get(row._id)?.pieceCount || 1,
     timesStacked: row.timesStacked,
   }));
 }

@@ -11,6 +11,10 @@ const orderItemSchema = new mongoose.Schema(
     image: { type: String, default: '' },
     fabric: { type: String, default: '' },
     weave: { type: String, default: '' },
+    /** Bangle set metadata snapshot (empty for sarees / individual pieces) */
+    listingType: { type: String, default: '' },
+    pieceCount: { type: Number, default: 0 },
+    perPiecePrice: { type: Number, default: 0 },
   },
   { _id: false },
 );

@@ -145,6 +145,9 @@ async function listBangles(query) {
   const filter = customerFilter();
   if (query.category && query.category !== 'all') filter.category = query.category;
   if (query.motif && query.motif !== 'all') filter.motif = query.motif;
+  if (query.listingType === 'set' || query.listingType === 'individual') {
+    filter.listingType = query.listingType;
+  }
   if (query.featured === true) filter.isFeatured = true;
   if (query.search) {
     const term = escapeRegex(query.search);
@@ -181,6 +184,9 @@ async function adminList(query) {
   if (!query.includeDeleted) filter.deletedAt = null;
   if (query.category && query.category !== 'all') filter.category = query.category;
   if (query.motif && query.motif !== 'all') filter.motif = query.motif;
+  if (query.listingType === 'set' || query.listingType === 'individual') {
+    filter.listingType = query.listingType;
+  }
   if (query.stock === 'in_stock') filter.stockQuantity = { $gt: 2 };
   if (query.stock === 'low_stock') filter.stockQuantity = { $gt: 0, $lte: 2 };
   if (query.stock === 'out_of_stock') filter.stockQuantity = 0;
@@ -231,6 +237,19 @@ async function createBangle(input) {
   const stockQuantity = input.stockQuantity ?? 1;
   const price = resolvePriceNumber(input, 0);
   const mrp = input.numericMrp != null ? Number(input.numericMrp) : 0;
+  const listingType = input.listingType === 'set' ? 'set' : 'individual';
+  const pieceCountInput = Number(input.pieceCount);
+  const pieceCount =
+    listingType === 'set'
+      ? Math.min(24, Math.max(2, Number.isFinite(pieceCountInput) ? pieceCountInput : 2))
+      : 1;
+  const perPieceRaw =
+    input.numericPerPiecePrice != null
+      ? Number(input.numericPerPiecePrice)
+      : input.perPiecePrice != null
+        ? Number(input.perPiecePrice)
+        : 0;
+  const perPiecePrice = listingType === 'set' && Number.isFinite(perPieceRaw) ? Math.max(0, perPieceRaw) : 0;
 
   const doc = await Bangle.create({
     id: `bangle-${randomToken(6).toLowerCase()}`,
@@ -245,6 +264,9 @@ async function createBangle(input) {
     productCode: input.productCode || '',
     price,
     mrp,
+    listingType,
+    pieceCount,
+    perPiecePrice,
     bandThickness,
     thicknessPx: input.thicknessPx ?? thicknessForBand(bandThickness),
     palette: input.palette || {},
@@ -296,6 +318,29 @@ async function updateBangle(id, input) {
     doc.price = resolvePriceNumber(input, doc.price);
   }
   if (input.numericMrp != null) doc.mrp = input.numericMrp;
+  if (input.listingType != null) {
+    doc.listingType = input.listingType === 'set' ? 'set' : 'individual';
+  }
+  if (input.pieceCount != null || input.listingType != null) {
+    const listingType = doc.listingType === 'set' ? 'set' : 'individual';
+    const pieceCountInput = Number(input.pieceCount != null ? input.pieceCount : doc.pieceCount);
+    doc.pieceCount =
+      listingType === 'set'
+        ? Math.min(24, Math.max(2, Number.isFinite(pieceCountInput) ? pieceCountInput : 2))
+        : 1;
+    if (listingType !== 'set') doc.perPiecePrice = 0;
+  }
+  if (input.numericPerPiecePrice != null || input.perPiecePrice != null) {
+    if (doc.listingType === 'set') {
+      const raw =
+        input.numericPerPiecePrice != null
+          ? Number(input.numericPerPiecePrice)
+          : Number(input.perPiecePrice);
+      doc.perPiecePrice = Number.isFinite(raw) ? Math.max(0, raw) : 0;
+    } else {
+      doc.perPiecePrice = 0;
+    }
+  }
   if (input.stockQuantity != null) {
     doc.stockQuantity = input.stockQuantity;
     doc.stockStatus = stockStatusFromQuantity(input.stock, input.stockQuantity);
@@ -320,6 +365,9 @@ async function updateBangle(id, input) {
     }
     doc.overlayImage = nextOverlayUrl;
     doc.overlayKey = nextOverlayKey;
+  } else if (input.overlayKey !== undefined) {
+    // Allow fixing the ImageKit key without re-uploading the try-on URL
+    doc.overlayKey = String(input.overlayKey || '').trim();
   }
 
   if (input.images !== undefined) {
@@ -377,6 +425,9 @@ async function duplicateBangle(id) {
     productCode: doc.productCode,
     numericPrice: doc.price,
     numericMrp: doc.mrp,
+    listingType: doc.listingType === 'set' ? 'set' : 'individual',
+    pieceCount: doc.pieceCount,
+    numericPerPiecePrice: doc.perPiecePrice,
     bandThickness: doc.bandThickness,
     thicknessPx: doc.thicknessPx,
     palette: doc.palette || {},

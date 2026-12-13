@@ -38,6 +38,10 @@ const bangleWriteSchema = z.object({
   numericPrice: z.coerce.number().nonnegative().optional(),
   numericMrp: z.coerce.number().nonnegative().optional(),
   price: z.union([z.coerce.number().nonnegative(), z.string()]).optional(),
+  listingType: z.enum(['individual', 'set']).optional(),
+  pieceCount: z.coerce.number().int().min(1).max(24).optional(),
+  perPiecePrice: z.coerce.number().nonnegative().optional(),
+  numericPerPiecePrice: z.coerce.number().nonnegative().optional(),
   bandThickness: z.enum(['thin', 'medium', 'kada']).optional(),
   thicknessPx: z.coerce.number().min(4).max(32).optional(),
   palette: z.record(z.string(), z.string()).optional(),
@@ -51,11 +55,23 @@ const bangleWriteSchema = z.object({
   overlayKey: z.string().trim().max(160).optional(),
   isFeatured: z.boolean().optional(),
   isActive: z.boolean().optional(),
+}).superRefine((data, ctx) => {
+  if (data.listingType === 'set') {
+    const count = data.pieceCount == null ? null : Number(data.pieceCount);
+    if (count == null || !Number.isFinite(count) || count < 2 || count > 24) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['pieceCount'],
+        message: 'A set must include between 2 and 24 bangles.',
+      });
+    }
+  }
 });
 
 const publicBangleQuery = paginationSchema(20).extend({
   category: z.string().optional(),
   motif: z.string().optional(),
+  listingType: z.enum(['individual', 'set']).optional(),
   sort: z.enum(['featured', 'price_asc', 'price_desc', 'newest']).optional(),
   featured: z.enum(['true', 'false']).optional().transform((value) => value === 'true'),
 });
@@ -63,6 +79,7 @@ const publicBangleQuery = paginationSchema(20).extend({
 const adminBangleQuery = paginationSchema(10).extend({
   category: z.string().optional(),
   motif: z.string().optional(),
+  listingType: z.enum(['individual', 'set']).optional(),
   stock: z.enum(['in_stock', 'low_stock', 'out_of_stock']).optional(),
   status: z.enum(['all', 'active', 'inactive']).optional(),
   sortBy: z.enum(['price_asc', 'price_desc', 'newest', 'title_asc']).optional(),

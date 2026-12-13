@@ -122,16 +122,28 @@ function presentBangle(doc, { admin = false } = {}) {
   const mrpNum = Number(doc.mrp) || 0;
   const overlayUrl = doc.overlayImage || '';
   const stockQty = doc.stockQuantity == null ? 1 : Number(doc.stockQuantity);
+  const listingType = doc.listingType === 'set' ? 'set' : 'individual';
+  const pieceCountRaw = Number(doc.pieceCount);
+  const pieceCount =
+    listingType === 'set'
+      ? Math.min(24, Math.max(2, Number.isFinite(pieceCountRaw) && pieceCountRaw >= 2 ? pieceCountRaw : 2))
+      : 1;
+  const perPieceNum = Number(doc.perPiecePrice) || 0;
   const payload = {
     id: doc.id,
     slug: doc.slug,
     brand: doc.brand || 'Tripuraa Sangrahah',
     title: doc.title,
     productType: 'bangle',
+    listingType,
+    isSet: listingType === 'set',
+    pieceCount,
     price: priceNum > 0 ? formatInr(priceNum) : '',
     numericPrice: priceNum,
     mrp: mrpNum > priceNum ? formatInr(mrpNum) : '',
     numericMrp: mrpNum,
+    perPiecePrice: listingType === 'set' && perPieceNum > 0 ? formatInr(perPieceNum) : '',
+    numericPerPiecePrice: listingType === 'set' ? perPieceNum : 0,
     category: doc.category || 'kada',
     motif: doc.motif || 'temple',
     finish: doc.finish || '',
