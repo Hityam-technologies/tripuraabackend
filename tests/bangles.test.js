@@ -285,4 +285,72 @@ describe('bangles catalog, ImageKit /bangles folder & full commerce flow', () =>
     await ensureBanglesSetup();
     expect(await Category.findOne({ id: 'bangles' })).toBeNull();
   });
+
+  test('set listings expose per-piece option and separate cart lines by purchaseMode', async () => {
+    const admin = await createAdminSession(app);
+    const customer = await createVerifiedUser(app);
+
+    await request(app)
+      .post('/api/v1/admin/bangle-categories')
+      .set(auth(admin.token))
+      .send({ id: 'bridal', label: 'Bridal', icon: 'sparkles-outline', isActive: true });
+
+    const created = await request(app)
+      .post('/api/v1/admin/bangles')
+      .set(auth(admin.token))
+      .send({
+        title: 'Bridal Stack Set',
+        category: 'bridal',
+        motif: 'kundan',
+        listingType: 'set',
+        pieceCount: 4,
+        numericPrice: 12000,
+        alsoAvailableIndividually: true,
+        perPiecePrice: 3200,
+        stockQuantity: 5,
+        isActive: true,
+      });
+    expect(created.status).toBe(201);
+    const setId = created.body.data.id;
+    expect(created.body.data.listingType).toBe('set');
+    expect(created.body.data.alsoAvailableIndividually).toBe(true);
+    expect(created.body.data.numericPerPiecePrice).toBe(3200);
+
+    const detail = await request(app).get(`/api/v1/bangles/${setId}`);
+    expect(detail.body.data.pieceCount).toBe(4);
+    expect(detail.body.data.alsoAvailableIndividually).toBe(true);
+
+    const setCart = await request(app)
+      .post('/api/v1/cart/items')
+      .set(auth(customer.token))
+      .send({ productId: setId, quantity: 1, purchaseMode: 'set' });
+    expect(setCart.status).toBe(200);
+    expect(setCart.body.data.subtotal).toBe(12000);
+    expect(setCart.body.data.items[0].purchaseMode).toBe('set');
+
+    const pieceCart = await request(app)
+      .post('/api/v1/cart/items')
+      .set(auth(customer.token))
+      .send({ productId: setId, quantity: 2, purchaseMode: 'piece' });
+    expect(pieceCart.status).toBe(200);
+    expect(pieceCart.body.data.subtotal).toBe(18400);
+    expect(pieceCart.body.data.items).toHaveLength(2);
+    const modes = pieceCart.body.data.items.map((item) => item.purchaseMode).sort();
+    expect(modes).toEqual(['piece', 'set']);
+
+    const rejectPieceOnly = await request(app)
+      .post('/api/v1/cart/items')
+      .set(auth(customer.token))
+      .send({ productId: setId, quantity: 1, purchaseMode: 'piece' });
+    expect(rejectPieceOnly.body.data.items.find((i) => i.purchaseMode === 'piece').quantity).toBe(3);
+
+    const updated = await request(app)
+      .put(`/api/v1/admin/bangles/${setId}`)
+      .set(auth(admin.token))
+      .send({ listingType: 'individual', numericPrice: 3500 });
+    expect(updated.status).toBe(200);
+    expect(updated.body.data.listingType).toBe('individual');
+    expect(updated.body.data.alsoAvailableIndividually).toBe(false);
+    expect(updated.body.data.numericPerPiecePrice).toBe(0);
+  });
 });

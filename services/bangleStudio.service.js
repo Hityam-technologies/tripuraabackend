@@ -29,6 +29,9 @@ function normalizeSlots(input) {
   if (Array.isArray(input.slots) && input.slots.length > 0) {
     return input.slots.slice(0, 9).map((slot) => {
       const next = { bangleId: String(slot.bangleId) };
+      if (slot.wearMode === 'piece' || slot.wearMode === 'set') {
+        next.wearMode = slot.wearMode;
+      }
       if (typeof slot.wristX === 'number' && Number.isFinite(slot.wristX)) {
         next.wristX = slot.wristX;
       }

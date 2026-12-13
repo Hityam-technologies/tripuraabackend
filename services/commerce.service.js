@@ -532,7 +532,7 @@ async function nextOrderNumber(session) {
 async function takeStock(lines) {
   for (const line of lines) {
     if (!line.inStock || !line.saree) {
-      throw new ApiError(409, 'OUT_OF_STOCK', 'A saree in the bag is no longer available.');
+      throw new ApiError(409, 'OUT_OF_STOCK', 'An item in your bag is no longer available.');
     }
   }
 }
@@ -550,7 +550,7 @@ async function placeOrder(user, input) {
   const shippingAddress = snapshotAddress(addressDoc);
   return withTransaction(async (session) => {
     const lines = (await loadLines(user._id, session)).filter((line) => line.inStock);
-    if (!lines.length) throw new ApiError(400, 'CART_EMPTY', 'Add a saree before placing an order.');
+    if (!lines.length) throw new ApiError(400, 'CART_EMPTY', 'Add items to your bag before placing an order.');
     const subtotal = lines.reduce((sum, line) => {
       const unit =
         line.productType === 'bangle'

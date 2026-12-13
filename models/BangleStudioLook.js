@@ -3,6 +3,7 @@ const mongoose = require('mongoose');
 const lookSlotSchema = new mongoose.Schema(
   {
     bangleId: { type: String, required: true },
+    wearMode: { type: String, enum: ['set', 'piece'], default: 'set' },
     wristX: { type: Number, default: null },
     wristY: { type: Number, default: null },
   },
