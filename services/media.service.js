@@ -1,9 +1,9 @@
-const crypto = require('crypto');
 const sharp = require('sharp');
 const { ApiError } = require('../utils/ApiError');
 const { logger } = require('../config/logger');
 const { getEnv } = require('../config/env');
 const { getImageKit } = require('../config/imagekit');
+const { storage } = require('./storage');
 
 const PRESETS = {
   thumbnail: [{ width: 400, height: 400, crop: 'at_max', quality: 70, format: 'webp' }],
@@ -11,10 +11,21 @@ const PRESETS = {
   webp: [{ format: 'webp', quality: 'auto' }],
 };
 
-function safeFileName(originalName) {
+function fileExtension(originalName, kind) {
   const match = String(originalName || '').toLowerCase().match(/\.(jpe?g|png|webp|mp4|webm|mov)$/);
-  const extension = !match ? '.jpg' : (match[1] === 'jpeg' ? '.jpg' : `.${match[1]}`);
-  return `${Date.now()}-${crypto.randomBytes(8).toString('hex')}.${extension.replace(/^\./, '')}`;
+  if (!match) return kind === 'video' ? 'mp4' : 'jpg';
+  return match[1] === 'jpeg' ? 'jpg' : match[1];
+}
+
+function contentTypeFor(extension, kind) {
+  if (kind === 'video') {
+    if (extension === 'webm') return 'video/webm';
+    if (extension === 'mov') return 'video/quicktime';
+    return 'video/mp4';
+  }
+  if (extension === 'png') return 'image/png';
+  if (extension === 'webp') return 'image/webp';
+  return 'image/jpeg';
 }
 
 function cleanFolder(folder) {
@@ -23,14 +34,6 @@ function cleanFolder(folder) {
     throw new ApiError(400, 'BAD_FOLDER', 'That image folder is not allowed.');
   }
   return value;
-}
-
-function cleanTags(tags) {
-  const list = Array.isArray(tags) ? tags : (tags ? [tags] : []);
-  return list
-    .map((tag) => String(tag).trim().toLowerCase())
-    .filter((tag) => /^[a-z0-9_-]{1,40}$/.test(tag))
-    .slice(0, 10);
 }
 
 async function assertRealImage(fileBuffer) {
@@ -45,39 +48,20 @@ async function assertRealImage(fileBuffer) {
   }
 }
 
-function presentUpload(uploaded, kind) {
-  const url = uploaded?.url || '';
-  const fileId = uploaded?.fileId || '';
-  const name = uploaded?.name || '';
-  const thumbnailUrl = uploaded?.thumbnailUrl
-    || (kind === 'video' ? url : (url ? getOptimizedUrl(url, 'thumbnail') : ''));
+function presentUpload(stored) {
+  const url = stored?.url || '';
+  const key = stored?.key || '';
+  const name = key.includes('/') ? key.slice(key.lastIndexOf('/') + 1) : key;
   return {
     url,
-    fileId,
+    fileId: key,
     name,
-    thumbnailUrl,
-    key: fileId ? `imagekit:${fileId}` : '',
+    thumbnailUrl: url,
+    key,
   };
 }
 
-async function placeInFolder(imagekit, uploaded, destination) {
-  const filePath = String(uploaded?.filePath || '');
-  if (!filePath || filePath.startsWith(`${destination}/`)) return uploaded;
-  const sourceFilePath = filePath.startsWith('/') ? filePath : `/${filePath}`;
-  const name = sourceFilePath.slice(sourceFilePath.lastIndexOf('/') + 1);
-  await imagekit.moveFile({
-    sourceFilePath,
-    destinationPath: `${destination}/`,
-  });
-  const nextPath = `${destination}/${name}`;
-  return {
-    ...uploaded,
-    filePath: nextPath,
-    url: String(uploaded.url || '').split('?')[0].replace(sourceFilePath, nextPath),
-  };
-}
-
-async function uploadAsset(fileBuffer, fileName, folder, tags, kind = 'image') {
+async function uploadAsset(fileBuffer, fileName, folder, _tags, kind = 'image') {
   const video = kind === 'video';
   const limit = video ? 80 * 1024 * 1024 : 10 * 1024 * 1024;
   if (!Buffer.isBuffer(fileBuffer) || fileBuffer.length === 0) {
@@ -86,27 +70,43 @@ async function uploadAsset(fileBuffer, fileName, folder, tags, kind = 'image') {
   if (fileBuffer.length > limit) {
     throw new ApiError(413, 'IMAGE_TOO_LARGE', video ? 'That video is too large.' : 'That image is too large.');
   }
+  const extension = fileExtension(fileName, kind);
   if (video) {
-    const extension = String(fileName || '').toLowerCase().match(/\.(mp4|webm|mov)$/);
-    if (!extension) throw new ApiError(400, 'BAD_IMAGE', 'Use an MP4, WebM, or MOV video.');
+    if (!String(fileName || '').toLowerCase().match(/\.(mp4|webm|mov)$/)) {
+      throw new ApiError(400, 'BAD_IMAGE', 'Use an MP4, WebM, or MOV video.');
+    }
   } else {
     await assertRealImage(fileBuffer);
   }
-  const imagekit = getImageKit();
-  const destination = cleanFolder(folder);
+  const env = getEnv();
+  if (env.NODE_ENV === 'production' && env.STORAGE_DRIVER !== 's3') {
+    throw new ApiError(
+      503,
+      'STORAGE_NOT_CONFIGURED',
+      'Catalog photos are stored in the R2 bucket. Set STORAGE_DRIVER=s3.',
+    );
+  }
+  const destination = cleanFolder(folder).replace(/^\//, '');
   try {
-    const uploaded = await imagekit.upload({
-      file: fileBuffer,
-      fileName: safeFileName(fileName),
+    const stored = await storage().put({
+      buffer: fileBuffer,
+      visibility: 'public',
+      extension,
+      contentType: contentTypeFor(extension, kind),
       folder: destination,
-      tags: cleanTags(tags),
-      useUniqueFileName: true,
     });
-    const placed = await placeInFolder(imagekit, uploaded, destination);
-    return presentUpload(placed, video ? 'video' : 'image');
+    if (!stored.url) {
+      await storage().delete(stored.key).catch(() => null);
+      throw new ApiError(
+        502,
+        'MEDIA_UPLOAD_FAILED',
+        'The file was saved, but the bucket has no public web address. Set S3_PUBLIC_BASE_URL.',
+      );
+    }
+    return presentUpload(stored);
   } catch (error) {
     if (error instanceof ApiError) throw error;
-    logger.error('imagekit upload failed', { message: error.message });
+    logger.error('r2 upload failed', { message: error.message });
     throw new ApiError(502, 'MEDIA_UPLOAD_FAILED', 'The image service could not store that file.');
   }
 }
@@ -115,19 +115,38 @@ async function uploadFile(fileBuffer, fileName, folder, tags) {
   return uploadAsset(fileBuffer, fileName, folder, tags, 'image');
 }
 
+function isLegacyImageKitId(fileId) {
+  // Older rows store an ImageKit id. New rows store a bucket path such as sarees/photo.jpg.
+  return !String(fileId).includes('/') && !String(fileId).includes('\\');
+}
+
 async function deleteFile(fileId) {
-  const id = String(fileId || '').replace(/^imagekit:/, '').trim();
-  if (!id) return false;
-  if (!/^[A-Za-z0-9_-]{6,128}$/.test(id)) {
+  const raw = String(fileId || '').trim();
+  if (!raw) return false;
+  if (isLegacyImageKitId(raw)) {
+    const id = raw.replace(/^imagekit:/, '').trim();
+    if (!/^[A-Za-z0-9_-]{6,128}$/.test(id)) {
+      throw new ApiError(400, 'BAD_FILE', 'That image id is not valid.');
+    }
+    const imagekit = getImageKit();
+    try {
+      await imagekit.deleteFile(id);
+      return true;
+    } catch (error) {
+      if (error instanceof ApiError) throw error;
+      logger.error('imagekit delete failed', { message: error.message });
+      throw new ApiError(502, 'MEDIA_DELETE_FAILED', 'The image service could not delete that file.');
+    }
+  }
+  if (raw.includes('..') || raw.startsWith('/') || raw.includes('\\')) {
     throw new ApiError(400, 'BAD_FILE', 'That image id is not valid.');
   }
-  const imagekit = getImageKit();
   try {
-    await imagekit.deleteFile(id);
+    await storage().delete(raw);
     return true;
   } catch (error) {
     if (error instanceof ApiError) throw error;
-    logger.error('imagekit delete failed', { message: error.message });
+    logger.error('r2 delete failed', { message: error.message });
     throw new ApiError(502, 'MEDIA_DELETE_FAILED', 'The image service could not delete that file.');
   }
 }
@@ -135,6 +154,7 @@ async function deleteFile(fileId) {
 function getOptimizedUrl(pathOrUrl, transformations) {
   const value = String(pathOrUrl || '').trim();
   if (!value) throw new ApiError(400, 'BAD_IMAGE', 'Choose an image to resize.');
+  if (/^https?:\/\//i.test(value) && !/^https?:\/\/ik\.imagekit\.io\//i.test(value)) return value;
   const transformation = Array.isArray(transformations)
     ? transformations
     : (PRESETS[transformations] || PRESETS.webp);

@@ -28,12 +28,21 @@ class LocalStorage {
     return `http://localhost:${env.PORT}`;
   }
 
-  async put({ buffer, visibility, extension }) {
+  async put({ buffer, visibility, extension, folder }) {
     await this.ensure();
     const name = `${randomToken(16)}.${extension || 'jpg'}`;
-    const key = `${visibility}/${name}`;
+    // Catalog photos pass a folder such as "sarees". Try-on photos pass visibility only.
+    const prefix = folder
+      ? String(folder).replace(/^\/+|\/+$/g, '')
+      : String(visibility || 'private');
+    if (!prefix || prefix.includes('..') || !/^[a-z0-9/_-]+$/i.test(prefix)) {
+      throw new ApiError(400, 'BAD_FOLDER', 'That image folder is not allowed.');
+    }
+    const key = `${prefix}/${name}`;
+    await fs.mkdir(path.join(this.root, prefix), { recursive: true });
     await fs.writeFile(path.join(this.root, key), buffer);
-    return { key, url: visibility === 'public' ? `${this.baseUrl()}/uploads/${key}` : '' };
+    const isPublic = Boolean(folder) || visibility === 'public';
+    return { key, url: isPublic ? `${this.baseUrl()}/uploads/${key}` : '' };
   }
 
   async read(key) {

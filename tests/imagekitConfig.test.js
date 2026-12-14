@@ -16,15 +16,16 @@ const png = Buffer.from(
   'base64',
 );
 
-describe('ImageKit configuration', () => {
-  test('upload explains that ImageKit is not configured', async () => {
+describe('catalog storage without ImageKit', () => {
+  test('a saree photo uploads without ImageKit credentials', async () => {
     resetEnvCache();
     const admin = await createAdminSession(app);
     const response = await request(app)
       .post('/api/v1/media/upload/saree')
       .set(auth(admin.token))
       .attach('images', png, 'saree.png');
-    expect(response.status).toBe(503);
-    expect(response.body.error.code).toBe('IMAGEKIT_NOT_CONFIGURED');
+    expect(response.status).toBe(201);
+    expect(response.body.data.images[0].key).toMatch(/^sarees\//);
+    expect(response.body.data.images[0].url).toContain('/uploads/sarees/');
   });
 });

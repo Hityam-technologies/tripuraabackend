@@ -31,7 +31,7 @@ const deleteFile = jest.fn();
 const moveFile = jest.fn();
 const url = jest.fn();
 
-describe('bangles catalog, ImageKit /bangles folder & full commerce flow', () => {
+describe('bangles catalog, R2 /bangles folder & full commerce flow', () => {
   beforeEach(() => {
     let count = 0;
     upload.mockReset();
@@ -62,7 +62,7 @@ describe('bangles catalog, ImageKit /bangles folder & full commerce flow', () =>
     });
   });
 
-  test('uploads bangle photos to dedicated /bangles ImageKit folder and cleans up replaced images', async () => {
+  test('uploads bangle photos to the bangles folder and cleans up replaced images', async () => {
     const customer = await createVerifiedUser(app);
     const blocked = await request(app)
       .post('/api/v1/media/upload/bangle')
@@ -78,9 +78,9 @@ describe('bangles catalog, ImageKit /bangles folder & full commerce flow', () =>
       .attach('images', png, 'two.png');
     expect(multi.status).toBe(201);
     expect(multi.body.data.images).toHaveLength(2);
-    expect(multi.body.data.images[0].url).toContain('/bangles/');
-    expect(upload.mock.calls[0][0].folder).toBe('/bangles');
-    expect(upload.mock.calls[0][0].tags).toContain('bangle');
+    expect(multi.body.data.images[0].url).toContain('/uploads/bangles/');
+    expect(multi.body.data.images[0].key).toMatch(/^bangles\//);
+    expect(upload).not.toHaveBeenCalled();
 
     const single = await request(app)
       .post('/api/v1/media/upload/image')
@@ -88,7 +88,8 @@ describe('bangles catalog, ImageKit /bangles folder & full commerce flow', () =>
       .set(auth(admin.token))
       .attach('image', png, 'overlay.png');
     expect(single.status).toBe(201);
-    expect(single.body.data.url).toContain('/bangles/');
+    expect(single.body.data.url).toContain('/uploads/bangles/');
+    expect(single.body.data.key).toMatch(/^bangles\//);
 
     const created = await request(app)
       .post('/api/v1/admin/bangles')
@@ -106,13 +107,18 @@ describe('bangles catalog, ImageKit /bangles folder & full commerce flow', () =>
     expect(created.status).toBe(201);
     const bangleId = created.body.data.id;
 
-    // Replacing images deletes removed ImageKit key
-    const updated = await request(app)
-      .put(`/api/v1/admin/bangles/${bangleId}`)
-      .set(auth(admin.token))
-      .send({ images: [multi.body.data.images[1]] });
-    expect(updated.status).toBe(200);
-    expect(deleteFile).toHaveBeenCalledWith('bfile0001');
+    const { LocalStorage } = require('../services/storage/local.storage');
+    const removed = jest.spyOn(LocalStorage.prototype, 'delete');
+    try {
+      const updated = await request(app)
+        .put(`/api/v1/admin/bangles/${bangleId}`)
+        .set(auth(admin.token))
+        .send({ images: [multi.body.data.images[1]] });
+      expect(updated.status).toBe(200);
+      expect(removed).toHaveBeenCalledWith(multi.body.data.images[0].key);
+    } finally {
+      removed.mockRestore();
+    }
   });
 
   test('supports admin bangle CRUD, bangle categories, public filtering, wishlist, cart, order, enquiry & billing', async () => {

@@ -377,7 +377,6 @@ async function updateBangle(id, input) {
     const nextOverlayKey = input.overlayKey || overlay?.key || '';
     if (
       doc.overlayKey &&
-      String(doc.overlayKey).startsWith('imagekit:') &&
       doc.overlayKey !== nextOverlayKey &&
       doc.overlayImage !== nextOverlayUrl
     ) {
@@ -386,14 +385,14 @@ async function updateBangle(id, input) {
     doc.overlayImage = nextOverlayUrl;
     doc.overlayKey = nextOverlayKey;
   } else if (input.overlayKey !== undefined) {
-    // Allow fixing the ImageKit key without re-uploading the try-on URL
+    // Allow fixing the stored file key without re-uploading the try-on URL
     doc.overlayKey = String(input.overlayKey || '').trim();
   }
 
   if (input.images !== undefined) {
     const removedKeys = (doc.images || [])
       .map((image) => image.key)
-      .filter((key) => String(key || '').startsWith('imagekit:'));
+      .filter((key) => String(key || '').trim());
     doc.images = imageDocs(input.images);
     const kept = new Set(doc.images.map((image) => image.key));
     await Promise.all(
@@ -551,7 +550,7 @@ async function deleteImage(id, imageId) {
   const target = doc.images.id(imageId);
   if (!target) throw new ApiError(404, 'RESOURCE_NOT_FOUND', 'Image not found.');
   const before = presentBangle(doc.toObject(), { admin: true });
-  if (target.key && String(target.key).startsWith('imagekit:')) {
+  if (target.key) {
     const { deleteFile } = require('./media.service');
     await deleteFile(target.key).catch(() => null);
   }

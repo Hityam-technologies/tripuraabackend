@@ -272,7 +272,7 @@ async function updateSaree(id, input) {
   if (input.images) {
     const removedKeys = (doc.images || [])
       .map((image) => image.key)
-      .filter((key) => String(key || '').startsWith('imagekit:'));
+      .filter((key) => String(key || '').trim());
     doc.images = imageDocs(input.images);
     const kept = new Set(doc.images.map((image) => image.key));
     const { deleteFile } = require('./media.service');
@@ -441,11 +441,9 @@ async function deleteImage(id, imageId) {
   const image = doc.images.id(imageId);
   if (!image) throw new ApiError(404, 'RESOURCE_NOT_FOUND', 'Image not found.');
   const before = presentSaree(doc.toObject(), { admin: true });
-  if (String(image.key || '').startsWith('imagekit:')) {
+  if (image.key) {
     const { deleteFile } = require('./media.service');
     await deleteFile(image.key);
-  } else if (image.key) {
-    await storage().delete(image.key);
   }
   image.deleteOne();
   if (!doc.images.some((item) => item.isPrimary) && doc.images[0]) doc.images[0].isPrimary = true;

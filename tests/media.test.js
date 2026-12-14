@@ -29,7 +29,7 @@ const moveFile = jest.fn();
 const url = jest.fn();
 const getAuthenticationParameters = jest.fn();
 
-describe('ImageKit media routes', () => {
+describe('catalog media routes', () => {
   beforeEach(() => {
     let count = 0;
     upload.mockReset();
@@ -78,10 +78,10 @@ describe('ImageKit media routes', () => {
       .attach('images', png, 'two.png');
     expect(saved.status).toBe(201);
     expect(saved.body.data.images).toHaveLength(2);
-    expect(saved.body.data.images[0].url).toContain('/sarees/');
-    expect(saved.body.data.images[0].key).toBe('imagekit:fileid0001');
-    expect(upload.mock.calls[0][0].folder).toBe('/sarees');
-    expect(upload.mock.calls[0][0].useUniqueFileName).toBe(true);
+    expect(saved.body.data.images[0].url).toContain('/uploads/sarees/');
+    expect(saved.body.data.images[0].key).toMatch(/^sarees\//);
+    expect(saved.body.data.images[0].key.startsWith('imagekit:')).toBe(false);
+    expect(upload).not.toHaveBeenCalled();
 
     const poster = await request(app)
       .post('/api/v1/media/upload/image')
@@ -89,7 +89,8 @@ describe('ImageKit media routes', () => {
       .set(auth(admin.token))
       .attach('image', png, 'poster.png');
     expect(poster.status).toBe(201);
-    expect(poster.body.data.url).toContain('/hero/');
+    expect(poster.body.data.url).toContain('/uploads/hero/');
+    expect(poster.body.data.key).toMatch(/^hero\//);
 
     const clip = Buffer.from('00000018667479706d703432', 'hex');
     const video = await request(app)
@@ -97,31 +98,41 @@ describe('ImageKit media routes', () => {
       .set(auth(admin.token))
       .attach('video', clip, 'home.mp4');
     expect(video.status).toBe(201);
-    expect(upload.mock.calls.at(-1)[0].folder).toBe('/hero');
+    expect(video.body.data.key).toMatch(/^hero\/.+\.mp4$/);
   });
 
   test('a signed-in customer can set an avatar and replace it once', async () => {
-    const customer = await createVerifiedUser(app);
-    const first = await request(app)
-      .post('/api/v1/media/upload/avatar')
-      .set(auth(customer.token))
-      .attach('avatar', png, 'me.png');
-    expect(first.status).toBe(201);
-    expect(first.body.data.user.avatarUrl).toContain('/profile-pics/');
+    const { LocalStorage } = require('../services/storage/local.storage');
+    const removed = jest.spyOn(LocalStorage.prototype, 'delete');
+    try {
+      const customer = await createVerifiedUser(app);
+      const first = await request(app)
+        .post('/api/v1/media/upload/avatar')
+        .set(auth(customer.token))
+        .attach('avatar', png, 'me.png');
+      expect(first.status).toBe(201);
+      expect(first.body.data.user.avatarUrl).toContain('/profile-pics/');
+      expect(first.body.data.fileId).toMatch(/^profile-pics\//);
 
-    const second = await request(app)
-      .post('/api/v1/media/upload/avatar')
-      .set(auth(customer.token))
-      .attach('avatar', png, 'me2.png');
-    expect(second.status).toBe(201);
-    expect(deleteFile).toHaveBeenCalledWith('fileid0001');
+      const second = await request(app)
+        .post('/api/v1/media/upload/avatar')
+        .set(auth(customer.token))
+        .attach('avatar', png, 'me2.png');
+      expect(second.status).toBe(201);
+      expect(removed).toHaveBeenCalledWith(first.body.data.fileId);
 
-    const fresh = await User.findById(customer.user.id);
-    expect(fresh.avatarUrl).toContain('/profile-pics/');
-    expect(fresh.avatarFileId).toBe('fileid0002');
+      const fresh = await User.findById(customer.user.id);
+      expect(fresh.avatarUrl).toContain('/profile-pics/');
+      expect(fresh.avatarFileId).toMatch(/^profile-pics\//);
+      expect(fresh.avatarFileId).not.toBe(first.body.data.fileId);
+    } finally {
+      removed.mockRestore();
+    }
   });
 
   test('a failed save removes the file that was just uploaded', async () => {
+    const { LocalStorage } = require('../services/storage/local.storage');
+    const removed = jest.spyOn(LocalStorage.prototype, 'delete');
     const customer = await createVerifiedUser(app);
     const spy = jest.spyOn(User.prototype, 'save').mockRejectedValueOnce(new Error('db down'));
     try {
@@ -130,11 +141,12 @@ describe('ImageKit media routes', () => {
         .set(auth(customer.token))
         .attach('avatar', png, 'me.png');
       expect(failed.status).toBe(500);
-      expect(deleteFile).toHaveBeenCalledWith('fileid0001');
+      expect(removed).toHaveBeenCalledWith(expect.stringMatching(/^profile-pics\//));
       const fresh = await User.findById(customer.user.id);
       expect(fresh.avatarUrl || '').toBe('');
     } finally {
       spy.mockRestore();
+      removed.mockRestore();
     }
   });
 
@@ -157,14 +169,7 @@ describe('ImageKit media routes', () => {
     expect(text.status).toBe(400);
   });
 
-  test('a file saved at the library root is moved into its folder', async () => {
-    upload.mockImplementationOnce(async () => ({
-      fileId: 'fileidroot1',
-      name: 'photo.webp',
-      filePath: '/photo.webp',
-      url: 'https://ik.imagekit.io/test/photo.webp',
-      thumbnailUrl: 'https://ik.imagekit.io/test/thumb/photo.webp',
-    }));
+  test('a library image is stored in its folder', async () => {
     const admin = await createAdminSession(app);
     const saved = await request(app)
       .post('/api/v1/media/upload/image')
@@ -172,11 +177,9 @@ describe('ImageKit media routes', () => {
       .set(auth(admin.token))
       .attach('image', png, 'photo.png');
     expect(saved.status).toBe(201);
-    expect(moveFile).toHaveBeenCalledWith({
-      sourceFilePath: '/photo.webp',
-      destinationPath: '/sarees/',
-    });
-    expect(saved.body.data.url).toBe('https://ik.imagekit.io/test/sarees/photo.webp');
+    expect(saved.body.data.key).toMatch(/^sarees\/.+\.png$/);
+    expect(saved.body.data.url).toContain('/uploads/sarees/');
+    expect(moveFile).not.toHaveBeenCalled();
   });
 
   test('a signed-in client can ask for upload signature without the private key', async () => {
