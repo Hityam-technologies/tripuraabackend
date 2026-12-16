@@ -44,10 +44,19 @@ const placeOrderSchema = z.object({
 });
 
 const orderListSchema = paginationSchema(20).extend({
-  status: z.enum(['CONFIRMED', 'PROCESSING', 'IN_TRANSIT', 'DELIVERED', 'CANCELLED', 'all']).optional(),
+  status: z.enum([
+    'PENDING_PAYMENT',
+    'CONFIRMED',
+    'PROCESSING',
+    'IN_TRANSIT',
+    'DELIVERED',
+    'CANCELLED',
+    'all',
+  ]).optional(),
 });
 
 const orderStatusSchema = z.object({
+  // Admins never move an order *into* PENDING_PAYMENT — that state is payment-owned.
   status: z.enum(['CONFIRMED', 'PROCESSING', 'IN_TRANSIT', 'DELIVERED', 'CANCELLED']),
 });
 

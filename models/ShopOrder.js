@@ -43,7 +43,7 @@ const shopOrderSchema = new mongoose.Schema(
     customerEmail: { type: String, default: '' },
     status: {
       type: String,
-      enum: ['CONFIRMED', 'PROCESSING', 'IN_TRANSIT', 'DELIVERED', 'CANCELLED'],
+      enum: ['PENDING_PAYMENT', 'CONFIRMED', 'PROCESSING', 'IN_TRANSIT', 'DELIVERED', 'CANCELLED'],
       default: 'CONFIRMED',
       index: true,
     },
@@ -62,6 +62,10 @@ const shopOrderSchema = new mongoose.Schema(
       required: true,
     },
     paymentGatewayRef: { type: String, default: '' },
+    razorpayOrderId: { type: String, default: '' },
+    razorpayPaymentId: { type: String, default: '' },
+    razorpaySignature: { type: String, default: '' },
+    paidAt: { type: Date, default: null },
     shippingAddress: { type: addressSnapshotSchema, required: true },
     estimatedDelivery: { type: String, default: '' },
     cancelledAt: { type: Date, default: null },
@@ -71,5 +75,13 @@ const shopOrderSchema = new mongoose.Schema(
 
 shopOrderSchema.index({ createdAt: -1 });
 shopOrderSchema.index({ orderNumber: 1, customerPhone: 1, customerName: 1 });
+shopOrderSchema.index(
+  { razorpayOrderId: 1 },
+  { unique: true, partialFilterExpression: { razorpayOrderId: { $type: 'string', $gt: '' } } },
+);
+shopOrderSchema.index(
+  { razorpayPaymentId: 1 },
+  { unique: true, partialFilterExpression: { razorpayPaymentId: { $type: 'string', $gt: '' } } },
+);
 
 module.exports = mongoose.model('ShopOrder', shopOrderSchema);

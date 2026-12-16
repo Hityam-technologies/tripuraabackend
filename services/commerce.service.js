@@ -18,6 +18,7 @@ const billing = require('./billing.service');
 
 const SHIPPING_FEE = 0;
 const NEXT_STATUS = {
+  PENDING_PAYMENT: ['CANCELLED'],
   CONFIRMED: ['PROCESSING', 'CANCELLED'],
   PROCESSING: ['IN_TRANSIT', 'CANCELLED'],
   IN_TRANSIT: ['DELIVERED'],
@@ -26,10 +27,8 @@ const NEXT_STATUS = {
 };
 
 function gateway() {
-  const keyId = String(process.env.RAZORPAY_KEY_ID || '').trim();
-  const keySecret = String(process.env.RAZORPAY_KEY_SECRET || '').trim();
-  if (!keyId || !keySecret) return null;
-  return { keyId, keySecret };
+  const availability = require('./payments.service').paymentAvailability();
+  return availability.onlineEnabled ? { keyId: availability.keyId } : null;
 }
 
 async function withTransaction(work) {
@@ -136,6 +135,7 @@ async function loadCustomer(user) {
 
 function statusLabel(status) {
   return {
+    PENDING_PAYMENT: 'Awaiting Payment',
     CONFIRMED: 'Order Confirmed',
     PROCESSING: 'Packing',
     IN_TRANSIT: 'Out for Delivery',
@@ -153,6 +153,7 @@ function trackingSteps(status) {
     { title: 'Delivered' },
   ];
   const currentIndex = {
+    PENDING_PAYMENT: 0,
     CONFIRMED: 2,
     PROCESSING: 3,
     IN_TRANSIT: 4,
@@ -161,7 +162,7 @@ function trackingSteps(status) {
   }[status];
   return steps.map((step, index) => ({
     ...step,
-    completed: status !== 'CANCELLED' && index < currentIndex,
+    completed: status !== 'CANCELLED' && status !== 'PENDING_PAYMENT' && index < currentIndex,
     current: status !== 'CANCELLED' && index === currentIndex,
   }));
 }
@@ -170,10 +171,12 @@ function presentOrder(order, avatarUrl = '') {
   return {
     id: String(order._id),
     orderNumber: order.orderNumber,
-    createdAt: new Date(order.createdAt).getTime(),
-    dateFormatted: new Date(order.createdAt).toLocaleDateString('en-IN', {
-      day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata',
-    }),
+    createdAt: order.createdAt ? new Date(order.createdAt).getTime() : Date.now(),
+    dateFormatted: order.createdAt
+      ? new Date(order.createdAt).toLocaleDateString('en-IN', {
+        day: 'numeric', month: 'short', year: 'numeric', timeZone: 'Asia/Kolkata',
+      })
+      : '',
     status: order.status,
     statusLabel: statusLabel(order.status),
     subtotal: order.subtotal,
@@ -184,6 +187,8 @@ function presentOrder(order, avatarUrl = '') {
     promoCode: order.promoCode || '',
     paymentMethod: order.paymentMethod,
     paymentStatus: order.paymentStatus,
+    razorpayOrderId: order.razorpayOrderId || '',
+    paidAt: order.paidAt || null,
     estimatedDelivery: '',
     customerName: order.customerName || '',
     customerPhone: order.customerPhone || '',
@@ -495,7 +500,10 @@ function quoteCoupon(coupon, subtotal, priorOrders) {
 }
 
 async function priorOrderCount(userId, session) {
-  const query = ShopOrder.countDocuments({ userId, status: { $ne: 'CANCELLED' } });
+  const query = ShopOrder.countDocuments({
+    userId,
+    status: { $nin: ['CANCELLED', 'PENDING_PAYMENT'] },
+  });
   return session ? query.session(session) : query;
 }
 
@@ -541,10 +549,11 @@ async function restoreStock() {}
 
 async function placeOrder(user, input) {
   if (input.paymentMethod === 'ONLINE') {
-    if (!gateway()) {
-      throw new ApiError(503, 'PAYMENT_UNAVAILABLE', 'Online payment is not set up yet. Place this order as cash on delivery.');
-    }
-    throw new ApiError(409, 'PAYMENT_REQUIRED', 'Online payment has to be verified before the order is placed.');
+    throw new ApiError(
+      409,
+      'PAYMENT_REQUIRED',
+      'Online orders must be started with /payments/create-order and verified after Razorpay checkout.',
+    );
   }
   const addressDoc = await resolveAddress(user, input);
   const shippingAddress = snapshotAddress(addressDoc);
@@ -667,8 +676,11 @@ async function cancelOrder(user, orderId) {
   return withTransaction(async (session) => {
     const order = await tie(ShopOrder.findOne({ _id: orderId, userId: user._id }), session);
     if (!order) throw new ApiError(404, 'ORDER_NOT_FOUND', 'That order was not found.');
-    if (!['CONFIRMED', 'PROCESSING'].includes(order.status)) {
+    if (!['PENDING_PAYMENT', 'CONFIRMED', 'PROCESSING'].includes(order.status)) {
       throw new ApiError(409, 'CANNOT_CANCEL', 'This order can no longer be cancelled.');
+    }
+    if (order.status === 'PENDING_PAYMENT' && order.paymentStatus === 'PAID') {
+      throw new ApiError(409, 'CANNOT_CANCEL', 'This order is already paid and can no longer be cancelled here.');
     }
     await restoreStock(order.items, session);
     await referral.reverseForCancelledOrder(order, session);
@@ -780,7 +792,7 @@ async function setCouponActive(couponId, isActive) {
 }
 
 function paymentAvailability() {
-  return { onlineEnabled: false, gateway: null };
+  return require('./payments.service').paymentAvailability();
 }
 
 module.exports = {
@@ -790,4 +802,6 @@ module.exports = {
   moveLegacyAddressesOntoCustomers,
   adminList, adminGet, adminSetStatus, adminCoupons, saveCoupon, setCouponActive,
   paymentAvailability,
+  presentOrderPublic: presentOrder,
+  gateway,
 };

@@ -49,6 +49,10 @@ const schema = z.object({
   WEBHOOK_SECRET: z.string().optional().default(''),
   PORTRAIT_MAX_BYTES: z.coerce.number().int().positive().default(8 * 1024 * 1024),
   PRODUCT_MAX_BYTES: z.coerce.number().int().positive().default(8 * 1024 * 1024),
+  // Razorpay — leave empty to keep COD-only. Never expose KEY_SECRET to the app.
+  RAZORPAY_KEY_ID: z.string().optional().default(''),
+  RAZORPAY_KEY_SECRET: z.string().optional().default(''),
+  RAZORPAY_WEBHOOK_SECRET: z.string().optional().default(''),
   // Empty until ImageKit is set up. Routes that need it fail with a clear error.
   IMAGEKIT_PUBLIC_KEY: z.string().optional().default(''),
   IMAGEKIT_PRIVATE_KEY: z.string().optional().default(''),

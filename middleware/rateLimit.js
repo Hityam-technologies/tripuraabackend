@@ -10,6 +10,8 @@ const rateConfig = {
   billingPinMax: process.env.NODE_ENV === 'test' ? 200 : 8,
   referralCheckMax: process.env.NODE_ENV === 'test' ? 1000 : 30,
   mediaUploadMax: process.env.NODE_ENV === 'test' ? 1000 : 20,
+  paymentCreateMax: process.env.NODE_ENV === 'test' ? 1000 : 10,
+  paymentVerifyMax: process.env.NODE_ENV === 'test' ? 1000 : 20,
 };
 
 function build({ windowMs, max, name }) {
@@ -39,4 +41,6 @@ module.exports = {
   billingPinLimiter: build({ windowMs: 15 * 60 * 1000, max: () => rateConfig.billingPinMax, name: 'billing-pin' }),
   referralCheckLimiter: build({ windowMs: 60 * 1000, max: () => rateConfig.referralCheckMax, name: 'referral-check' }),
   mediaUploadLimiter: build({ windowMs: 60 * 1000, max: () => rateConfig.mediaUploadMax, name: 'media-upload' }),
+  paymentCreateLimiter: build({ windowMs: 60 * 1000, max: () => rateConfig.paymentCreateMax, name: 'payment-create' }),
+  paymentVerifyLimiter: build({ windowMs: 60 * 1000, max: () => rateConfig.paymentVerifyMax, name: 'payment-verify' }),
 };

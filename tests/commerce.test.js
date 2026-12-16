@@ -91,7 +91,8 @@ describe('shop orders', () => {
     expect(emptied.body.data.cartCount).toBe(0);
 
     const online = await request(app).post('/api/v1/orders').set(auth(customer.token)).send({ paymentMethod: 'ONLINE', shippingAddress: address });
-    expect(online.status).toBe(503);
+    expect(online.status).toBe(409);
+    expect(online.body.error.code).toBe('PAYMENT_REQUIRED');
 
     const cancelled = await request(app).post(`/api/v1/orders/${placed.body.data.id}/cancel`).set(auth(customer.token));
     expect(cancelled.body.data.status).toBe('CANCELLED');

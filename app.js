@@ -29,6 +29,12 @@ function createApp() {
   }));
   app.use(corsMiddleware);
   app.use(compression());
+  // Razorpay webhooks need the raw body for HMAC verification — mount before JSON parser.
+  app.use(
+    '/api/v1/webhooks/razorpay',
+    express.raw({ type: 'application/json' }),
+    require('./routes/public/razorpay.webhook.routes'),
+  );
   app.use(express.json({ limit: '1mb' }));
   app.use(cookieParser());
   if (env.NODE_ENV !== 'test') {
