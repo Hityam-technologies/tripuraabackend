@@ -198,6 +198,11 @@ function assertLinesReady(lines) {
 
 async function debitWallet(userId, walletAmount, order, session) {
   if (walletAmount <= 0) return;
+  const existing = await tie(
+    WalletTransaction.findOne({ orderId: order._id, source: 'ORDER_PAYMENT' }),
+    session,
+  );
+  if (existing) return;
   const debited = await User.findOneAndUpdate(
     { _id: userId, walletBalance: { $gte: walletAmount } },
     { $inc: { walletBalance: -walletAmount } },
@@ -216,6 +221,25 @@ async function debitWallet(userId, walletAmount, order, session) {
   }], session ? { session } : undefined);
 }
 
+async function restoreWalletDebit(order, session) {
+  if (!order?.walletDebited || !(order.walletAmount > 0) || order.walletRefunded) return;
+  await User.updateOne(
+    { _id: order.userId },
+    { $inc: { walletBalance: order.walletAmount } },
+    session ? { session } : undefined,
+  );
+  await WalletTransaction.create([{
+    userId: order.userId,
+    amount: order.walletAmount,
+    type: 'CREDIT',
+    source: 'ORDER_REFUND',
+    orderId: order._id,
+    description: `Store cash returned for order ${order.orderNumber}`,
+  }], session ? { session } : undefined);
+  order.walletRefunded = true;
+  order.walletDebited = false;
+}
+
 /**
  * Create a pending shop order + Razorpay order.
  * Amount is computed only from the server-side cart — never from the client.
@@ -228,16 +252,15 @@ async function createOnlineCheckout(user, input) {
   const addressDoc = await resolveAddress(user, input);
   const shippingAddress = snapshotAddress(addressDoc);
 
-  // Drop abandoned unpaid checkouts so customers cannot stack pending Razorpay orders.
-  await ShopOrder.updateMany(
-    {
-      userId: user._id,
-      paymentMethod: 'ONLINE',
-      status: 'PENDING_PAYMENT',
-      paymentStatus: 'PENDING',
-    },
-    { $set: { status: 'CANCELLED', cancelledAt: new Date() } },
-  );
+  // Never drop a checkout that Razorpay already captured. Confirm it instead.
+  const recovered = await recoverOpenCheckouts(user._id);
+  if (recovered) {
+    return {
+      alreadyPaid: true,
+      order: presentOrderLocal(recovered),
+      checkout: null,
+    };
+  }
 
   return withTransaction(async (session) => {
     const lines = assertLinesReady(await loadLines(user._id, session));
@@ -293,6 +316,7 @@ async function createOnlineCheckout(user, input) {
     // Fully covered by wallet — confirm without opening Razorpay.
     if (payableInr <= 0) {
       await debitWallet(user._id, walletAmount, order, session);
+      order.walletDebited = walletAmount > 0;
       order.status = 'CONFIRMED';
       order.paymentStatus = 'PAID';
       order.paidAt = new Date();
@@ -379,7 +403,8 @@ function presentOrderLocal(order) {
 }
 
 async function assertPaymentMatchesOrder(order, paymentId) {
-  const payment = await razorpay.fetchPayment(paymentId);
+  let payment = await razorpay.fetchPayment(paymentId);
+  payment = await razorpay.ensureCaptured(payment);
   const expectedPaise = razorpay.rupeesToPaise(order.totalAmount);
   const paidPaise = Number(payment.amount) || 0;
   if (paidPaise !== expectedPaise) {
@@ -391,45 +416,102 @@ async function assertPaymentMatchesOrder(order, paymentId) {
   if (payment.order_id && payment.order_id !== order.razorpayOrderId) {
     throw new ApiError(409, 'PAYMENT_ORDER_MISMATCH', 'Payment does not belong to this order.');
   }
-  const status = String(payment.status || '').toLowerCase();
-  if (!['captured', 'authorized'].includes(status)) {
-    throw new ApiError(409, 'PAYMENT_NOT_CAPTURED', 'Payment is not completed yet.');
+  if (String(payment.status || '').toLowerCase() !== 'captured') {
+    throw new ApiError(409, 'PAYMENT_NOT_CAPTURED', 'Payment is not captured yet.');
   }
   return payment;
 }
 
+async function findCapturedPaymentId(order) {
+  if (!order?.razorpayOrderId) return '';
+  const payments = await razorpay.fetchOrderPayments(order.razorpayOrderId);
+  const expectedPaise = razorpay.rupeesToPaise(order.totalAmount);
+  const match = payments.find((row) => {
+    const status = String(row.status || '').toLowerCase();
+    return ['captured', 'authorized'].includes(status) && Number(row.amount) === expectedPaise;
+  });
+  return match?.id || '';
+}
+
+async function refundDuplicateCapture(paymentId, order) {
+  try {
+    const { api } = (() => {
+      const Razorpay = require('razorpay');
+      const keys = razorpay.readKeys();
+      return { api: new Razorpay({ key_id: keys.keyId, key_secret: keys.keySecret }) };
+    })();
+    await api.payments.refund(paymentId, {
+      notes: {
+        reason: 'duplicate_or_unfulfillable_capture',
+        orderNumber: order.orderNumber,
+      },
+    });
+  } catch {
+    throw new ApiError(
+      502,
+      'REFUND_REQUIRED',
+      'Payment was captured but this order cannot be fulfilled. Support must refund it.',
+    );
+  }
+}
+
 async function finalizePaidOrder(order, { paymentId, signature }, session) {
-  if (order.paymentStatus === 'PAID' && order.status !== 'PENDING_PAYMENT') {
+  if (order.paymentStatus === 'PAID' && ['CONFIRMED', 'PROCESSING', 'IN_TRANSIT', 'DELIVERED'].includes(order.status)) {
     return order;
   }
 
-  const claimed = await ShopOrder.findOneAndUpdate(
-    {
-      _id: order._id,
-      paymentStatus: 'PENDING',
-      status: 'PENDING_PAYMENT',
-    },
-    {
-      $set: {
-        paymentStatus: 'PAID',
-        status: 'CONFIRMED',
-        razorpayPaymentId: paymentId || order.razorpayPaymentId || '',
-        razorpaySignature: signature || order.razorpaySignature || '',
-        paymentGatewayRef: paymentId || order.paymentGatewayRef || '',
-        paidAt: new Date(),
+  let claimed = null;
+  if (order.paymentStatus === 'SETTLING') {
+    claimed = order;
+  } else {
+    claimed = await ShopOrder.findOneAndUpdate(
+      {
+        _id: order._id,
+        paymentStatus: 'PENDING',
+        status: { $in: ['PENDING_PAYMENT', 'CANCELLED'] },
       },
-    },
-    { returnDocument: 'after', ...(session ? { session } : {}) },
-  );
+      {
+        $set: {
+          paymentStatus: 'SETTLING',
+          razorpayPaymentId: paymentId || order.razorpayPaymentId || '',
+          razorpaySignature: signature || order.razorpaySignature || '',
+          paymentGatewayRef: paymentId || order.paymentGatewayRef || '',
+        },
+      },
+      { returnDocument: 'after', ...(session ? { session } : {}) },
+    );
+  }
 
   if (!claimed) {
-    const fresh = await tie(ShopOrder.findById(order._id), session);
-    if (fresh?.paymentStatus === 'PAID') return fresh;
+    for (let i = 0; i < 8; i += 1) {
+      const fresh = await tie(ShopOrder.findById(order._id), session);
+      if (fresh?.paymentStatus === 'PAID') return fresh;
+      if (fresh?.paymentStatus !== 'SETTLING') break;
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    }
+    const latest = await tie(ShopOrder.findById(order._id), session);
+    if (latest?.paymentStatus === 'PAID') return latest;
     throw new ApiError(409, 'PAYMENT_STATE', 'This order can no longer accept payment.');
   }
 
-  if (claimed.walletAmount > 0) {
-    await debitWallet(claimed.userId, claimed.walletAmount, claimed, session);
+  try {
+    if (claimed.walletAmount > 0 && !claimed.walletDebited) {
+      await debitWallet(claimed.userId, claimed.walletAmount, claimed, session);
+      claimed.walletDebited = true;
+      await claimed.save(session ? { session } : undefined);
+    }
+
+    claimed.paymentStatus = 'PAID';
+    claimed.status = 'CONFIRMED';
+    claimed.paidAt = claimed.paidAt || new Date();
+    claimed.cancelledAt = null;
+    await claimed.save(session ? { session } : undefined);
+  } catch (error) {
+    await restoreWalletDebit(claimed, session);
+    claimed.paymentStatus = 'PENDING';
+    if (claimed.status !== 'CANCELLED') claimed.status = 'PENDING_PAYMENT';
+    await claimed.save(session ? { session } : undefined);
+    throw error;
   }
 
   const priorQuery = ShopOrder.countDocuments({
@@ -449,6 +531,79 @@ async function finalizePaidOrder(order, { paymentId, signature }, session) {
   }
 
   return claimed;
+}
+
+async function recoverOpenCheckouts(userId) {
+  const open = await ShopOrder.find({
+    userId,
+    paymentMethod: 'ONLINE',
+    $or: [
+      { status: 'PENDING_PAYMENT', paymentStatus: { $in: ['PENDING', 'SETTLING'] } },
+      { status: 'CANCELLED', paymentStatus: { $in: ['PENDING', 'SETTLING'] } },
+    ],
+  }).sort({ createdAt: -1 });
+
+  let recoveredPaid = null;
+  for (const order of open) {
+    if (!order.razorpayOrderId) {
+      if (order.status === 'PENDING_PAYMENT') {
+        order.status = 'CANCELLED';
+        order.cancelledAt = new Date();
+        await order.save();
+      }
+      continue;
+    }
+    let gateway;
+    try {
+      gateway = await razorpay.fetchOrder(order.razorpayOrderId);
+    } catch {
+      throw new ApiError(502, 'PAYMENT_GATEWAY_ERROR', 'Could not confirm payment status. Please try again.');
+    }
+    if (razorpay.isGatewayPaid(gateway)) {
+      const paymentId = order.razorpayPaymentId || await findCapturedPaymentId(order);
+      if (!paymentId) {
+        throw new ApiError(409, 'PAYMENT_NOT_CAPTURED', 'Payment is still confirming. Please wait and try again.');
+      }
+      await assertPaymentMatchesOrder(order, paymentId);
+      recoveredPaid = await withTransaction(async (session) => {
+        const locked = await tie(ShopOrder.findById(order._id), session);
+        return finalizePaidOrder(locked, { paymentId, signature: locked.razorpaySignature || '' }, session);
+      });
+      continue;
+    }
+    if (order.status === 'PENDING_PAYMENT' && order.paymentStatus === 'PENDING') {
+      order.status = 'CANCELLED';
+      order.cancelledAt = new Date();
+      await order.save();
+    }
+  }
+  return recoveredPaid;
+}
+
+async function reconcileBeforeCancel(order) {
+  if (!order || order.paymentMethod !== 'ONLINE') return { cancelled: false, order };
+  if (order.paymentStatus === 'PAID' || order.status === 'CONFIRMED') {
+    return { cancelled: false, order, alreadyPaid: true };
+  }
+  if (!['PENDING_PAYMENT', 'CANCELLED'].includes(order.status) && order.paymentStatus !== 'SETTLING') {
+    return { cancelled: false, order };
+  }
+  if (!order.razorpayOrderId) return { cancelled: false, order };
+
+  const gateway = await razorpay.fetchOrder(order.razorpayOrderId);
+  if (!razorpay.isGatewayPaid(gateway) && order.paymentStatus !== 'SETTLING') {
+    return { cancelled: false, order };
+  }
+  const paymentId = order.razorpayPaymentId || await findCapturedPaymentId(order);
+  if (!paymentId) {
+    throw new ApiError(409, 'PAYMENT_CONFIRMING', 'Payment is confirming. This order cannot be cancelled yet.');
+  }
+  await assertPaymentMatchesOrder(order, paymentId);
+  const finalized = await withTransaction(async (session) => {
+    const locked = await tie(ShopOrder.findById(order._id), session);
+    return finalizePaidOrder(locked, { paymentId, signature: locked.razorpaySignature || '' }, session);
+  });
+  return { cancelled: false, order: finalized, alreadyPaid: true };
 }
 
 async function verifyOnlinePayment(user, input) {
@@ -473,11 +628,19 @@ async function verifyOnlinePayment(user, input) {
   if (order.paymentStatus === 'PAID') {
     return { order: presentOrderLocal(order), alreadyPaid: true };
   }
-  if (order.status === 'CANCELLED') {
-    throw new ApiError(409, 'ORDER_CANCELLED', 'This order was cancelled and cannot be paid.');
-  }
 
   await assertPaymentMatchesOrder(order, paymentId);
+
+  const newerPaid = await ShopOrder.findOne({
+    userId: user._id,
+    _id: { $ne: order._id },
+    paymentStatus: 'PAID',
+    createdAt: { $gt: order.createdAt },
+  });
+  if (order.status === 'CANCELLED' && newerPaid) {
+    await refundDuplicateCapture(paymentId, order);
+    throw new ApiError(409, 'ORDER_CANCELLED', 'This checkout was replaced. The captured payment is being refunded.');
+  }
 
   const finalized = await withTransaction(async (session) => {
     const locked = await tie(ShopOrder.findById(order._id), session);
@@ -503,6 +666,16 @@ async function handleRazorpayWebhook(rawBody, signatureHeader) {
     if (order.paymentStatus === 'PAID') return { handled: true, alreadyPaid: true };
 
     await assertPaymentMatchesOrder(order, paymentId);
+    const newerPaid = await ShopOrder.findOne({
+      userId: order.userId,
+      _id: { $ne: order._id },
+      paymentStatus: 'PAID',
+      createdAt: { $gt: order.createdAt },
+    });
+    if (order.status === 'CANCELLED' && newerPaid) {
+      await refundDuplicateCapture(paymentId, order);
+      return { handled: true, refunded: true };
+    }
     await withTransaction(async (session) => {
       const locked = await tie(ShopOrder.findById(order._id), session);
       return finalizePaidOrder(locked, { paymentId, signature: '' }, session);
@@ -518,16 +691,13 @@ async function handleRazorpayWebhook(rawBody, signatureHeader) {
     if (!order) return { handled: false, reason: 'order_not_found' };
     if (order.paymentStatus === 'PAID') return { handled: true, alreadyPaid: true };
 
-    // Prefer payment id from payments list when present
-    const paymentId = payload.payload?.payment?.entity?.id || order.razorpayPaymentId || '';
-    if (paymentId) {
-      await assertPaymentMatchesOrder(order, paymentId);
-    } else {
-      const expectedPaise = razorpay.rupeesToPaise(order.totalAmount);
-      if (Number(rzOrder.amount_paid) !== expectedPaise) {
-        throw new ApiError(409, 'PAYMENT_AMOUNT_MISMATCH', 'Paid amount does not match this order.');
-      }
+    const paymentId = payload.payload?.payment?.entity?.id
+      || order.razorpayPaymentId
+      || await findCapturedPaymentId(order);
+    if (!paymentId) {
+      throw new ApiError(409, 'PAYMENT_NOT_CAPTURED', 'Paid order is missing a captured payment id.');
     }
+    await assertPaymentMatchesOrder(order, paymentId);
 
     await withTransaction(async (session) => {
       const locked = await tie(ShopOrder.findById(order._id), session);
@@ -544,4 +714,6 @@ module.exports = {
   createOnlineCheckout,
   verifyOnlinePayment,
   handleRazorpayWebhook,
+  reconcileBeforeCancel,
+  restoreWalletDebit,
 };

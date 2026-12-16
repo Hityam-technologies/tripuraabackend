@@ -53,6 +53,8 @@ const schema = z.object({
   RAZORPAY_KEY_ID: z.string().optional().default(''),
   RAZORPAY_KEY_SECRET: z.string().optional().default(''),
   RAZORPAY_WEBHOOK_SECRET: z.string().optional().default(''),
+  // Staging/production test-mode only. Live customer charges need rzp_live_ keys.
+  RAZORPAY_ALLOW_TEST_KEYS: z.string().optional().default('false'),
   // Empty until ImageKit is set up. Routes that need it fail with a clear error.
   IMAGEKIT_PUBLIC_KEY: z.string().optional().default(''),
   IMAGEKIT_PRIVATE_KEY: z.string().optional().default(''),
@@ -97,6 +99,15 @@ function loadEnv() {
   }
   if (env.STORAGE_DRIVER === 's3' && (!env.S3_BUCKET || !env.S3_ACCESS_KEY_ID || !env.S3_SECRET_ACCESS_KEY)) {
     throw new Error('S3_BUCKET, S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY are required when STORAGE_DRIVER=s3.');
+  }
+  const razorpayConfigured = Boolean(env.RAZORPAY_KEY_ID && env.RAZORPAY_KEY_SECRET);
+  if (razorpayConfigured && env.NODE_ENV === 'production') {
+    if (!env.RAZORPAY_WEBHOOK_SECRET) {
+      throw new Error('RAZORPAY_WEBHOOK_SECRET is required in production when Razorpay keys are set.');
+    }
+    if (String(env.RAZORPAY_KEY_ID).startsWith('rzp_test_') && env.RAZORPAY_ALLOW_TEST_KEYS !== 'true') {
+      throw new Error('Refusing production boot with Razorpay test keys. Use live keys, or set RAZORPAY_ALLOW_TEST_KEYS=true only for staging.');
+    }
   }
 
   cached = {

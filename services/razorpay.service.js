@@ -103,6 +103,41 @@ async function fetchOrder(orderId) {
   return api.orders.fetch(orderId);
 }
 
+async function fetchOrderPayments(orderId) {
+  const { api } = client();
+  const result = await api.orders.fetchPayments(orderId);
+  return Array.isArray(result?.items) ? result.items : [];
+}
+
+async function capturePayment(paymentId, amountPaise) {
+  const { api } = client();
+  return api.payments.capture(paymentId, amountPaise, 'INR');
+}
+
+/**
+ * Payments must be captured before we treat customer money as received.
+ * Authorized-only funds can still expire or fail capture.
+ */
+async function ensureCaptured(payment) {
+  const status = String(payment?.status || '').toLowerCase();
+  if (status === 'captured') return payment;
+  if (status !== 'authorized') {
+    throw new ApiError(409, 'PAYMENT_NOT_CAPTURED', 'Payment is not completed yet.');
+  }
+  const captured = await capturePayment(payment.id, Number(payment.amount) || 0);
+  if (String(captured?.status || '').toLowerCase() !== 'captured') {
+    throw new ApiError(409, 'PAYMENT_NOT_CAPTURED', 'Payment could not be captured.');
+  }
+  return captured;
+}
+
+function isGatewayPaid(order) {
+  const status = String(order?.status || '').toLowerCase();
+  const paid = Number(order?.amount_paid) || 0;
+  const amount = Number(order?.amount) || 0;
+  return status === 'paid' || (amount > 0 && paid >= amount);
+}
+
 module.exports = {
   isConfigured,
   readKeys,
@@ -113,4 +148,8 @@ module.exports = {
   createOrder,
   fetchPayment,
   fetchOrder,
+  fetchOrderPayments,
+  capturePayment,
+  ensureCaptured,
+  isGatewayPaid,
 };

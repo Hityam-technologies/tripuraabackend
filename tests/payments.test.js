@@ -45,10 +45,30 @@ jest.mock('../services/razorpay.service', () => {
     fetchOrder: jest.fn(async (orderId) => ({
       id: orderId,
       amount: 100000,
-      amount_paid: 100000,
+      amount_paid: 0,
       currency: 'INR',
-      status: 'paid',
+      status: 'created',
     })),
+    fetchOrderPayments: jest.fn(async () => []),
+    capturePayment: jest.fn(async (paymentId, amountPaise) => ({
+      id: paymentId,
+      amount: amountPaise,
+      currency: 'INR',
+      status: 'captured',
+    })),
+    ensureCaptured: jest.fn(async (payment) => {
+      const status = String(payment?.status || '').toLowerCase();
+      if (status === 'captured') return payment;
+      if (status === 'authorized') return { ...payment, status: 'captured' };
+      const { ApiError } = require('../utils/ApiError');
+      throw new ApiError(409, 'PAYMENT_NOT_CAPTURED', 'Payment is not completed yet.');
+    }),
+    isGatewayPaid: jest.fn((order) => {
+      const status = String(order?.status || '').toLowerCase();
+      const paid = Number(order?.amount_paid) || 0;
+      const amount = Number(order?.amount) || 0;
+      return status === 'paid' || (amount > 0 && paid >= amount);
+    }),
   };
 });
 
@@ -267,5 +287,95 @@ describe('razorpay online checkout', () => {
     const order = await ShopOrder.findOne({ razorpayOrderId: 'order_amt_1' });
     expect(order.paymentStatus).toBe('PENDING');
     expect(order.status).toBe('PENDING_PAYMENT');
+  });
+
+  test('authorized payments are captured before the order is marked paid', async () => {
+    const customer = await createVerifiedUser(app);
+    await seedSaree({ id: 'saree-auth', price: 1000, stockQuantity: 2 });
+    razorpay.createOrder.mockResolvedValueOnce({
+      keyId: 'rzp_test_key',
+      razorpayOrderId: 'order_auth_1',
+      amountPaise: 100000,
+      currency: 'INR',
+      receipt: 'TS-AUTH',
+    });
+    razorpay.fetchPayment.mockResolvedValueOnce({
+      id: 'pay_auth_1',
+      amount: 100000,
+      currency: 'INR',
+      status: 'authorized',
+      order_id: 'order_auth_1',
+    });
+
+    await request(app)
+      .post('/api/v1/cart/items')
+      .set(auth(customer.token))
+      .send({ productId: 'saree-auth', quantity: 1 });
+    const created = await request(app)
+      .post('/api/v1/payments/create-order')
+      .set(auth(customer.token))
+      .send({ shippingAddress: address });
+    expect(created.status).toBe(201);
+
+    const verified = await request(app)
+      .post('/api/v1/payments/verify')
+      .set(auth(customer.token))
+      .send({
+        razorpay_order_id: 'order_auth_1',
+        razorpay_payment_id: 'pay_auth_1',
+        razorpay_signature: sign('order_auth_1', 'pay_auth_1'),
+      });
+    expect(verified.status).toBe(200);
+    expect(razorpay.ensureCaptured).toHaveBeenCalled();
+    expect(verified.body.data.order.paymentStatus).toBe('PAID');
+  });
+
+  test('cancel cannot drop an order after Razorpay has captured payment', async () => {
+    const customer = await createVerifiedUser(app);
+    await seedSaree({ id: 'saree-cap', price: 1000, stockQuantity: 2 });
+    razorpay.createOrder.mockResolvedValueOnce({
+      keyId: 'rzp_test_key',
+      razorpayOrderId: 'order_cap_1',
+      amountPaise: 100000,
+      currency: 'INR',
+      receipt: 'TS-CAP',
+    });
+    razorpay.fetchOrder.mockResolvedValue({
+      id: 'order_cap_1',
+      amount: 100000,
+      amount_paid: 100000,
+      currency: 'INR',
+      status: 'paid',
+    });
+    razorpay.fetchOrderPayments.mockResolvedValueOnce([
+      { id: 'pay_cap_1', amount: 100000, status: 'captured', order_id: 'order_cap_1' },
+    ]);
+    razorpay.fetchPayment.mockResolvedValue({
+      id: 'pay_cap_1',
+      amount: 100000,
+      currency: 'INR',
+      status: 'captured',
+      order_id: 'order_cap_1',
+    });
+
+    await request(app)
+      .post('/api/v1/cart/items')
+      .set(auth(customer.token))
+      .send({ productId: 'saree-cap', quantity: 1 });
+    const created = await request(app)
+      .post('/api/v1/payments/create-order')
+      .set(auth(customer.token))
+      .send({ shippingAddress: address });
+    expect(created.status).toBe(201);
+
+    const cancelled = await request(app)
+      .post(`/api/v1/orders/${created.body.data.order.id}/cancel`)
+      .set(auth(customer.token));
+    expect(cancelled.status).toBe(409);
+    expect(cancelled.body.error.code).toBe('CANNOT_CANCEL');
+
+    const order = await ShopOrder.findOne({ razorpayOrderId: 'order_cap_1' });
+    expect(order.paymentStatus).toBe('PAID');
+    expect(order.status).toBe('CONFIRMED');
   });
 });

@@ -13,13 +13,11 @@ const handle = asyncHandler(async (req, res) => {
     throw new ApiError(400, 'WEBHOOK_SIGNATURE_MISSING', 'Missing Razorpay signature header.');
   }
   let rawBody = req.body;
+  // HMAC must use the exact bytes Razorpay signed. Never re-serialize parsed JSON.
   if (Buffer.isBuffer(rawBody)) {
     // expected path when mounted with express.raw()
   } else if (typeof rawBody === 'string') {
     rawBody = Buffer.from(rawBody, 'utf8');
-  } else if (rawBody && typeof rawBody === 'object') {
-    // Fallback if a JSON parser ran first — signature may still match this canonical form.
-    rawBody = Buffer.from(JSON.stringify(rawBody), 'utf8');
   } else {
     throw new ApiError(400, 'WEBHOOK_BODY_INVALID', 'Webhook body must be raw JSON bytes.');
   }

@@ -679,8 +679,14 @@ async function cancelOrder(user, orderId) {
     if (!['PENDING_PAYMENT', 'CONFIRMED', 'PROCESSING'].includes(order.status)) {
       throw new ApiError(409, 'CANNOT_CANCEL', 'This order can no longer be cancelled.');
     }
-    if (order.status === 'PENDING_PAYMENT' && order.paymentStatus === 'PAID') {
-      throw new ApiError(409, 'CANNOT_CANCEL', 'This order is already paid and can no longer be cancelled here.');
+    if (order.paymentMethod === 'ONLINE' && ['PENDING_PAYMENT', 'CANCELLED'].includes(order.status)) {
+      const reconciled = await require('./payments.service').reconcileBeforeCancel(order);
+      if (reconciled.alreadyPaid) {
+        throw new ApiError(409, 'CANNOT_CANCEL', 'Payment was captured. This order is confirmed and can no longer be cancelled here.');
+      }
+    }
+    if (order.status === 'PENDING_PAYMENT' && ['PAID', 'SETTLING'].includes(order.paymentStatus)) {
+      throw new ApiError(409, 'CANNOT_CANCEL', 'This order is already paid or confirming and can no longer be cancelled here.');
     }
     await restoreStock(order.items, session);
     await referral.reverseForCancelledOrder(order, session);
@@ -725,6 +731,15 @@ async function adminSetStatus(orderId, status, actor, meta) {
     }
     const before = order.status;
     if (status === 'CANCELLED') {
+      if (order.paymentMethod === 'ONLINE' && ['PENDING_PAYMENT', 'CANCELLED'].includes(order.status)) {
+        const reconciled = await require('./payments.service').reconcileBeforeCancel(order);
+        if (reconciled.alreadyPaid) {
+          throw new ApiError(409, 'CANNOT_CANCEL', 'Payment was captured. Confirm packing only after the order shows as paid.');
+        }
+      }
+      if (order.paymentStatus === 'SETTLING') {
+        throw new ApiError(409, 'CANNOT_CANCEL', 'Payment is confirming. Wait before cancelling.');
+      }
       await restoreStock(order.items, session);
       await referral.reverseForCancelledOrder(order, session);
     }

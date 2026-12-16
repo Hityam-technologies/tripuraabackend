@@ -55,10 +55,11 @@ const shopOrderSchema = new mongoose.Schema(
     promoCode: { type: String, default: '' },
     walletAmount: { type: Number, default: 0, min: 0 },
     walletRefunded: { type: Boolean, default: false },
+    walletDebited: { type: Boolean, default: false },
     paymentMethod: { type: String, enum: ['ONLINE', 'COD'], required: true },
     paymentStatus: {
       type: String,
-      enum: ['PENDING', 'PAID', 'PAY_ON_DELIVERY', 'REFUNDED'],
+      enum: ['PENDING', 'SETTLING', 'PAID', 'PAY_ON_DELIVERY', 'REFUNDED'],
       required: true,
     },
     paymentGatewayRef: { type: String, default: '' },
