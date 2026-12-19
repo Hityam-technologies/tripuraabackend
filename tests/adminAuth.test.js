@@ -28,8 +28,14 @@ describe('admin auth', () => {
 
     const admin = await createAdminSession(app);
     expect(admin.response.status).toBe(200);
-    expect(admin.response.body.data.user.role).toBeUndefined();
+    expect(admin.response.body.data.user.role).toBe('super_admin');
+    expect(admin.response.body.data.refreshToken).toBeUndefined();
+    expect(admin.response.body.data.token).toBeTruthy();
     expect(admin.cookies.join(';')).toMatch(/admin_refresh/);
+    expect(admin.cookies.join(';')).toMatch(/HttpOnly/i);
+    expect(admin.cookies.join(';')).toMatch(/Path=\/api/);
+    expect(admin.cookies.join(';')).toMatch(/SameSite=Lax/i);
+    expect(admin.cookies.join(';')).toMatch(/Max-Age=31536000/);
 
     const second = await createAdminSession(app, { email: 'other-admin@tripuraa.test' });
     expect(second.account.created).toBe(false);
@@ -66,10 +72,11 @@ describe('admin auth', () => {
     expect(rotated.status).toBe(200);
     expect(rotated.body.data.token).toBeTruthy();
     const nextCookie = rotated.headers['set-cookie'];
+    expect(nextCookie.join(';')).toMatch(/Max-Age=31536000/);
     const reuse = await csrf(admin.cookies);
     expect(reuse.status).toBe(401);
-    const family = await csrf(nextCookie);
-    expect(family.status).toBe(401);
+    const stillValid = await csrf(nextCookie);
+    expect(stillValid.status).toBe(200);
   });
 
   test('lockout stays generic and change-password revokes refresh', async () => {

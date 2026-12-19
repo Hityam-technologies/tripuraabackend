@@ -1,7 +1,7 @@
 const { asyncHandler } = require('../../utils/asyncHandler');
 const { sendOk } = require('../../utils/ApiError');
 const { getEnv } = require('../../config/env');
-const { ADMIN_COOKIE, ADMIN_COOKIE_PATH } = require('../../config/constants');
+const { ADMIN_COOKIE, ADMIN_COOKIE_PATH, ADMIN_REFRESH_MS } = require('../../config/constants');
 const adminAuth = require('../../services/adminAuth.service');
 
 function meta(req) {
@@ -12,7 +12,6 @@ function cookieOptions() {
   const env = getEnv();
   return {
     httpOnly: true,
-    // Lax stays on this site across reloads. Strict was dropped on some production navigations.
     secure: env.NODE_ENV === 'production',
     sameSite: 'lax',
     path: ADMIN_COOKIE_PATH,
@@ -23,7 +22,7 @@ function setCookie(res, token) {
   res.set('Cache-Control', 'no-store');
   res.cookie(ADMIN_COOKIE, token, {
     ...cookieOptions(),
-    maxAge: 12 * 60 * 60 * 1000,
+    maxAge: ADMIN_REFRESH_MS,
   });
 }
 
@@ -71,4 +70,34 @@ const changePassword = asyncHandler(async (req, res) => {
   sendOk(res, result, { message: result.message });
 });
 
-module.exports = { login, refresh, logout, forgotPassword, resetPassword, me, changePassword };
+const logoutAll = asyncHandler(async (req, res) => {
+  const result = await adminAuth.logoutAll(req.admin, meta(req));
+  clearCookie(res);
+  sendOk(res, result);
+});
+
+const sessions = asyncHandler(async (req, res) => {
+  sendOk(res, await adminAuth.sessions(req.admin, req.cookies?.[ADMIN_COOKIE]));
+});
+
+const revokeSession = asyncHandler(async (req, res) => {
+  sendOk(res, await adminAuth.revokeOwnSession(req.admin, req.params.id, meta(req)));
+});
+
+const activity = asyncHandler(async (req, res) => {
+  sendOk(res, await adminAuth.activity(req.admin));
+});
+
+module.exports = {
+  login,
+  refresh,
+  logout,
+  logoutAll,
+  sessions,
+  revokeSession,
+  activity,
+  forgotPassword,
+  resetPassword,
+  me,
+  changePassword,
+};

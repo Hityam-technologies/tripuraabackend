@@ -15,6 +15,8 @@ async function start() {
   await ensureBanglesSetup().catch((error) => logger.warn('bangles category setup skipped', { message: error.message }));
   const { purgeExpiredRenders } = require('./services/tryon/tryOn.service');
   await purgeExpiredRenders().catch((error) => logger.warn('render retention skipped', { message: error.message }));
+  const { ensureAdminAccounts } = require('./services/adminAccounts');
+  await ensureAdminAccounts().catch((error) => logger.warn('admin account migration skipped', { message: error.message }));
   const app = createApp();
   const env = getEnv();
   server = app.listen(env.PORT, () => {

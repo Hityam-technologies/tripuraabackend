@@ -17,6 +17,8 @@ async function createAdminAccount({ email, password, name = 'Tripuraa Admin', re
     existing.name = name || existing.name;
     existing.failedLoginCount = 0;
     existing.lockedUntil = null;
+    existing.role = 'super_admin';
+    existing.isActive = true;
     await existing.save();
     await revokeAll(existing._id, 'admin');
     return { created: false, reset: true, id: String(existing._id) };
@@ -26,6 +28,8 @@ async function createAdminAccount({ email, password, name = 'Tripuraa Admin', re
     email,
     passwordHash: await hashPassword(password),
     name,
+    role: 'super_admin',
+    isActive: true,
   });
   return { created: true, id: String(admin._id) };
 }

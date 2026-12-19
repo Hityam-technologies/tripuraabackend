@@ -14,6 +14,7 @@ const walletTransactionSchema = new mongoose.Schema(
         'REFERRER_REWARD_REVERSED',
         'ORDER_PAYMENT',
         'ORDER_REFUND',
+        'ADMIN_ADJUSTMENT',
       ],
       required: true,
     },

@@ -32,6 +32,25 @@ describe('production env', () => {
     expect(env.trustProxy).toBe(true);
   });
 
+  test('still boots when production has Razorpay test keys', () => {
+    const env = withEnv({
+      NODE_ENV: 'production',
+      TRYON_PROVIDER: null,
+      FASHN_API_KEY: '',
+      ALLOW_MOCK_TRYON: 'false',
+      RAZORPAY_KEY_ID: 'rzp_test_example',
+      RAZORPAY_KEY_SECRET: 'secret',
+      RAZORPAY_WEBHOOK_SECRET: 'webhook',
+      RAZORPAY_ALLOW_TEST_KEYS: 'false',
+    }, () => {
+      const env = loadEnv();
+      const razorpay = require('../services/razorpay.service');
+      return { env, configured: razorpay.isConfigured() };
+    });
+    expect(env.env.NODE_ENV).toBe('production');
+    expect(env.configured).toBe(false);
+  });
+
   test('still refuses an explicit mock provider', () => {
     expect(() => withEnv({
       NODE_ENV: 'production',

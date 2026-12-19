@@ -65,6 +65,9 @@ const protectedRoutes = [
   ['get', '/api/v1/admin/audit-logs'],
   ['get', '/api/v1/admin/auth/me'],
   ['put', '/api/v1/admin/auth/change-password'],
+  ['get', '/api/v1/admin/auth/sessions'],
+  ['get', '/api/v1/admin/auth/activity'],
+  ['get', `/api/v1/admin/users/${id}/wallet`],
 ];
 
 const customerOnly = [

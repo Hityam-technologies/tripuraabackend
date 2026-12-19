@@ -10,6 +10,8 @@
     "test:watch": "jest --watch --runInBand",
     "seed": "node scripts/seed.js",
     "create-admin": "node scripts/createAdmin.js",
+    "add-admin": "node scripts/addAdmin.js",
+    "migrate-admins": "node scripts/migrateAdmins.js",
     "create-billing-staff": "node scripts/createBillingStaff.js",
     "lint": "eslint ."
   },

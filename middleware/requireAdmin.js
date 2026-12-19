@@ -17,6 +17,7 @@ async function requireAdmin(req, _res, next) {
     if (payload.aud !== 'admin') throw new ApiError(403, 'FORBIDDEN', 'This token cannot access this resource.');
     const admin = await Admin.findById(payload.sub);
     if (!admin) throw new ApiError(401, 'UNAUTHORIZED', 'Authentication required.');
+    if (admin.isActive === false) throw new ApiError(403, 'ACCOUNT_DISABLED', 'This admin account is disabled.');
     req.admin = admin;
     req.auth = payload;
     return next();

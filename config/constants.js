@@ -1,6 +1,7 @@
 const ACCESS_TTL = '15m';
 const USER_REFRESH_MS = 30 * 24 * 60 * 60 * 1000;
-const ADMIN_REFRESH_MS = 12 * 60 * 60 * 1000;
+// Admin refresh slides forward on every renewal. Sign-out, password change, or a year without opening the panel ends it.
+const ADMIN_REFRESH_MS = 365 * 24 * 60 * 60 * 1000;
 const OTP_TTL_MS = 5 * 60 * 1000;
 const OTP_MAX_ATTEMPTS = 5;
 const TRYON_TIMEOUT_MS = 120 * 1000;

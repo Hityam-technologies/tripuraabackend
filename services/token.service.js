@@ -65,7 +65,13 @@ async function rotateRefresh(rawToken, { subjectType, audience, userAgent, ip })
 
   if (!existing) {
     const reused = await RefreshToken.findOne({ tokenHash: hash });
-    if (reused) await RefreshToken.updateMany({ familyId: reused.familyId }, { isRevoked: true });
+    const rotatedAt = reused?.updatedAt ? new Date(reused.updatedAt).getTime() : 0;
+    const justRotated = Boolean(reused?.isRevoked && rotatedAt && Date.now() - rotatedAt < 20 * 1000);
+    // A second refresh can arrive with the cookie that was just replaced.
+    // That is a race, not theft, so the new session stays alive.
+    if (reused && !justRotated) {
+      await RefreshToken.updateMany({ familyId: reused.familyId }, { isRevoked: true });
+    }
     throw new ApiError(401, 'INVALID_REFRESH', 'Invalid refresh token.');
   }
   if (existing.subjectType !== subjectType) {
@@ -98,6 +104,10 @@ async function rotateRefresh(rawToken, { subjectType, audience, userAgent, ip })
 
   const admin = await Admin.findById(existing.subjectId);
   if (!admin) throw new ApiError(401, 'INVALID_REFRESH', 'Invalid refresh token.');
+  if (admin.isActive === false) {
+    await RefreshToken.updateMany({ subjectId: admin._id, subjectType: 'admin' }, { isRevoked: true });
+    throw new ApiError(401, 'INVALID_REFRESH', 'Invalid refresh token.');
+  }
   const pair = await issueRefresh({
     subjectId: admin._id,
     subjectType: 'admin',
@@ -120,4 +130,51 @@ async function revokeAll(subjectId, subjectType) {
   await RefreshToken.updateMany({ subjectId, subjectType }, { isRevoked: true });
 }
 
-module.exports = { signAccess, verifyAccess, issueRefresh, rotateRefresh, revokeToken, revokeAll };
+function presentSession(row, currentHash) {
+  return {
+    id: String(row._id),
+    userAgent: row.userAgent || '',
+    ip: row.ip || '',
+    createdAt: row.createdAt,
+    expiresAt: row.expiresAt,
+    current: Boolean(currentHash) && row.tokenHash === currentHash,
+  };
+}
+
+async function listSessions(subjectId, subjectType, currentRaw) {
+  const currentHash = currentRaw ? sha256(currentRaw) : '';
+  const rows = await RefreshToken.find({
+    subjectId,
+    subjectType,
+    isRevoked: false,
+    expiresAt: { $gt: new Date() },
+  }).sort({ createdAt: -1 }).lean();
+  return rows.map((row) => presentSession(row, currentHash));
+}
+
+async function revokeSession(sessionId, { subjectId, subjectType, allowAnySubject = false }) {
+  if (!/^[a-f\d]{24}$/i.test(String(sessionId || ''))) {
+    throw new ApiError(404, 'NOT_FOUND', 'Session not found.');
+  }
+  const row = await RefreshToken.findById(sessionId);
+  if (!row || row.subjectType !== subjectType || row.isRevoked) {
+    throw new ApiError(404, 'NOT_FOUND', 'Session not found.');
+  }
+  if (!allowAnySubject && String(row.subjectId) !== String(subjectId)) {
+    throw new ApiError(404, 'NOT_FOUND', 'Session not found.');
+  }
+  row.isRevoked = true;
+  await row.save();
+  return { id: String(row._id), revoked: true };
+}
+
+module.exports = {
+  signAccess,
+  verifyAccess,
+  issueRefresh,
+  rotateRefresh,
+  revokeToken,
+  revokeAll,
+  listSessions,
+  revokeSession,
+};

@@ -39,6 +39,14 @@ const logoutAll = asyncHandler(async (req, res) => {
   sendOk(res, { loggedOut: true });
 });
 
+const sessions = asyncHandler(async (req, res) => {
+  sendOk(res, await auth.sessions(req.user._id));
+});
+
+const revokeSession = asyncHandler(async (req, res) => {
+  sendOk(res, await auth.revokeOwnSession(req.user._id, req.params.id));
+});
+
 const forgotPassword = asyncHandler(async (req, res) => {
   const result = await auth.forgotPassword(req.body);
   sendOk(res, result, { message: result.message });
@@ -49,4 +57,16 @@ const resetPassword = asyncHandler(async (req, res) => {
   sendOk(res, result, { message: result.message });
 });
 
-module.exports = { register, verifyOtp, resendOtp, login, refresh, logout, logoutAll, forgotPassword, resetPassword };
+module.exports = {
+  register,
+  verifyOtp,
+  resendOtp,
+  login,
+  refresh,
+  logout,
+  logoutAll,
+  sessions,
+  revokeSession,
+  forgotPassword,
+  resetPassword,
+};

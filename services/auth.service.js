@@ -4,7 +4,7 @@ const { ApiError } = require('../utils/ApiError');
 const User = require('../models/User');
 const Otp = require('../models/Otp');
 const { issueCode, consumeCode } = require('./otp.service');
-const { issueRefresh, rotateRefresh, revokeToken, revokeAll } = require('./token.service');
+const { issueRefresh, rotateRefresh, revokeToken, revokeAll, listSessions, revokeSession } = require('./token.service');
 const referral = require('./referral.service');
 
 const GENERIC_LOGIN = 'Invalid email or password.';
@@ -230,6 +230,14 @@ async function logoutAll(userId) {
   await revokeAll(userId, 'user');
 }
 
+async function sessions(userId) {
+  return listSessions(userId, 'user');
+}
+
+async function revokeOwnSession(userId, sessionId) {
+  return revokeSession(sessionId, { subjectId: userId, subjectType: 'user' });
+}
+
 async function forgotPassword({ email }) {
   const user = await User.findOne({ email, deletedAt: null, isEmailVerified: true, isBlocked: false });
   if (user) await issueCode(email, 'forgot-password');
@@ -257,6 +265,8 @@ module.exports = {
   refresh,
   logout,
   logoutAll,
+  sessions,
+  revokeOwnSession,
   forgotPassword,
   resetPassword,
 };

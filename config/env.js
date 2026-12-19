@@ -101,12 +101,12 @@ function loadEnv() {
     throw new Error('S3_BUCKET, S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY are required when STORAGE_DRIVER=s3.');
   }
   const razorpayConfigured = Boolean(env.RAZORPAY_KEY_ID && env.RAZORPAY_KEY_SECRET);
+  // A payment setup problem must not stop the shop. Catalog, login, and cash orders still need the API.
   if (razorpayConfigured && env.NODE_ENV === 'production') {
     if (!env.RAZORPAY_WEBHOOK_SECRET) {
-      throw new Error('RAZORPAY_WEBHOOK_SECRET is required in production when Razorpay keys are set.');
-    }
-    if (String(env.RAZORPAY_KEY_ID).startsWith('rzp_test_') && env.RAZORPAY_ALLOW_TEST_KEYS !== 'true') {
-      throw new Error('Refusing production boot with Razorpay test keys. Use live keys, or set RAZORPAY_ALLOW_TEST_KEYS=true only for staging.');
+      console.warn('Razorpay is off until RAZORPAY_WEBHOOK_SECRET is set.');
+    } else if (String(env.RAZORPAY_KEY_ID).startsWith('rzp_test_') && env.RAZORPAY_ALLOW_TEST_KEYS !== 'true') {
+      console.warn('Razorpay is off: production has test keys. Use live keys, or set RAZORPAY_ALLOW_TEST_KEYS=true only for staging.');
     }
   }
 

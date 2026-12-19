@@ -6,6 +6,13 @@ function readKeys() {
   const keyId = String(process.env.RAZORPAY_KEY_ID || '').trim();
   const keySecret = String(process.env.RAZORPAY_KEY_SECRET || '').trim();
   if (!keyId || !keySecret) return null;
+  if (process.env.NODE_ENV === 'production') {
+    const webhook = String(process.env.RAZORPAY_WEBHOOK_SECRET || '').trim();
+    const testKeys = keyId.startsWith('rzp_test_');
+    const allowTest = process.env.RAZORPAY_ALLOW_TEST_KEYS === 'true';
+    // Keep the API up, and do not charge customers with incomplete or test payment settings.
+    if (!webhook || (testKeys && !allowTest)) return null;
+  }
   return { keyId, keySecret };
 }
 

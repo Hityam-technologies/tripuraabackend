@@ -74,8 +74,8 @@ describe('customer auth', () => {
 
     const reuse = await request(app).post('/api/v1/auth/refresh').send({ refreshToken: user.refreshToken });
     expect(reuse.status).toBe(401);
-    const familyDead = await request(app).post('/api/v1/auth/refresh').send({ refreshToken: secondToken });
-    expect(familyDead.status).toBe(401);
+    const stillValid = await request(app).post('/api/v1/auth/refresh').send({ refreshToken: secondToken });
+    expect(stillValid.status).toBe(200);
 
     const next = await createVerifiedUser(app);
     const loggedOut = await request(app).post('/api/v1/auth/logout').send({ refreshToken: next.refreshToken });
